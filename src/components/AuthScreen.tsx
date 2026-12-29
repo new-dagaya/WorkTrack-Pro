@@ -98,7 +98,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {mode === 'signin' ? 'Welcome back' : 'Create your account'}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-              Track attendance, gate passes, leave quotas, and monthly salary across all your jobs.
+              Track attendance, gate passes, outings, and leave quotas across all your jobs.
             </p>
           </div>
 
@@ -229,7 +229,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       </div>
 
       <p className="text-center text-xs text-slate-500 dark:text-slate-500 relative z-10">
-        WorkTrack · Offline-First Attendance & Salary Ledger
+        WorkTrack · Offline-First Attendance &amp; Gate Pass Tracker
       </p>
     </div>
   );

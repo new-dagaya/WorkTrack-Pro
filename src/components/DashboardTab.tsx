@@ -4,17 +4,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Hourglass,
   LogIn,
   LogOut,
   Timer,
-  Wallet,
 } from 'lucide-react';
-import { AttendanceRecord, AttendanceStatus, JobProfile } from '../types';
+import { AttendanceRecord, JobProfile } from '../types';
 import {
   calculateAnnualQuotaUsage,
   calculateMonthlyStats,
   formatDuration,
-  formatLKR,
   formatMonthLabel,
   formatShortMonthLabel,
   formatTime12h,
@@ -48,7 +47,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onQuickClockIn,
   onQuickClockOut,
 }) => {
-  const [chartMetric, setChartMetric] = useState<'salary' | 'days'>('salary');
+  const [chartMetric, setChartMetric] = useState<'days' | 'hours'>('days');
   const [activeTrendIndex, setActiveTrendIndex] = useState<number>(5);
 
   const todayId = getTodayDateId();
@@ -76,12 +75,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   }, [recordsMap, job, selectedMonthKey]);
 
   const maxChartValue = useMemo(() => {
-    if (chartMetric === 'salary') {
-      const maxSal = Math.max(...trendSeries.map((s) => s.estimatedNetSalary), job.basicSalary, 1);
-      return maxSal * 1.12;
+    if (chartMetric === 'hours') {
+      const maxHrs = Math.max(...trendSeries.map((s) => s.totalWorkedMinutes / 60), 160);
+      return maxHrs * 1.12;
     }
     return Math.max(...trendSeries.map((s) => s.workingDays), 24);
-  }, [trendSeries, chartMetric, job.basicSalary]);
+  }, [trendSeries, chartMetric]);
 
   // Calendar grid generation for selectedMonthKey
   const calendarCells = useMemo(() => {
@@ -122,6 +121,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const remainingShort = Math.max(0, (job.quotas?.shortLeave ?? 2) - stats.shortLeaveCount);
 
   const selectedTrendPoint = trendSeries[activeTrendIndex] || trendSeries[trendSeries.length - 1];
+  const avgDailyMinutes =
+    stats.workingDays > 0 ? stats.totalWorkedMinutes / stats.workingDays : 0;
 
   return (
     <div className="space-y-5">
@@ -351,46 +352,35 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
         <div className="glass-card rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Est. Net Salary</span>
-            <Wallet className="w-4 h-4 text-[#00b862] dark:text-[#00ff88]" />
+            <span>Total Worked Hours</span>
+            <Hourglass className="w-4 h-4 text-[#00b862] dark:text-[#00ff88]" />
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-extrabold font-mono-tabular text-[#009950] dark:text-[#00ff88] truncate">
-            {formatLKR(stats.estimatedNetSalary)}
+          <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono-tabular text-[#009950] dark:text-[#00ff88] truncate">
+            {formatDuration(stats.totalWorkedMinutes)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-            +{formatLKR(stats.otPay)} OT · -{formatLKR(stats.deductions)} Ded.
+            Avg {avgDailyMinutes > 0 ? formatDuration(avgDailyMinutes) : '0m'} / day
           </p>
         </div>
       </section>
 
-      {/* 6-MONTH SALARY & ATTENDANCE TREND CHART (PURE SVG/CSS) */}
+      {/* 6-MONTH ATTENDANCE & WORKED HOURS TREND CHART (PURE SVG/CSS) */}
       <section className="glass-card rounded-3xl p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-              6-Month Performance Trend
+              6-Month Attendance Trend
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {selectedTrendPoint.monthLabel}:{' '}
               <span className="font-mono-tabular font-semibold text-slate-900 dark:text-[#00ff88]">
-                {formatLKR(selectedTrendPoint.estimatedNetSalary)}
+                {selectedTrendPoint.workingDays} working days
               </span>{' '}
-              · {selectedTrendPoint.workingDays} working days
+              · {formatDuration(selectedTrendPoint.totalWorkedMinutes)} worked
             </p>
           </div>
 
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900/5 dark:bg-white/5 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setChartMetric('salary')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
-                chartMetric === 'salary'
-                  ? 'bg-white dark:bg-[#0f1d16] text-slate-900 dark:text-[#00ff88] shadow-sm border border-emerald-600/20 dark:border-[#00ff88]/30'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Net Salary
-            </button>
             <button
               type="button"
               onClick={() => setChartMetric('days')}
@@ -401,6 +391,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               }`}
             >
               Working Days
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMetric('hours')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+                chartMetric === 'hours'
+                  ? 'bg-white dark:bg-[#0f1d16] text-slate-900 dark:text-[#00ff88] shadow-sm border border-emerald-600/20 dark:border-[#00ff88]/30'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Worked Hours
             </button>
           </div>
         </div>
@@ -431,7 +432,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           <div className="relative z-10 grid grid-cols-6 gap-2 sm:gap-4 items-end h-[calc(100%-28px)] px-1">
             {trendSeries.map((item, idx) => {
               const rawVal =
-                chartMetric === 'salary' ? item.estimatedNetSalary : item.workingDays;
+                chartMetric === 'hours' ? item.totalWorkedMinutes / 60 : item.workingDays;
               const pct = Math.max(6, Math.min(100, Math.round((rawVal / maxChartValue) * 100)));
               const isActive = idx === activeTrendIndex;
 
@@ -449,8 +450,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         : 'opacity-70 group-hover:opacity-100 text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    {chartMetric === 'salary'
-                      ? `${Math.round(item.estimatedNetSalary / 1000)}k`
+                    {chartMetric === 'hours'
+                      ? `${Math.round(item.totalWorkedMinutes / 60)}h`
                       : `${item.workingDays}d`}
                   </span>
                   <div className="w-full max-w-[44px] h-full flex items-end justify-center">

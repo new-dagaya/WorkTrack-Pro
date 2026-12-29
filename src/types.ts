@@ -51,10 +51,10 @@ export interface JobProfile {
   startDate: string;      // "YYYY-MM-DD"
   defaultInTime: string;  // "HH:mm"
   defaultOutTime: string; // "HH:mm"
-  basicSalary: number;    // LKR
-  otHourlyRate: number;   // LKR per hour
-  deductionRule: DeductionRule;
-  fixedDailyDeduction: number; // Used when deductionRule === FIXED_DAILY
+  basicSalary?: number;
+  otHourlyRate?: number;
+  deductionRule?: DeductionRule;
+  fixedDailyDeduction?: number;
   quotas: LeaveQuotas;
   createdAt: number;
 }
@@ -68,11 +68,9 @@ export interface MonthlyStats {
   shortLeaveCount: number;
   fullLeaveDays: number;
   holidayDays: number;
+  totalWorkedMinutes: number;
   totalOutingMinutes: number;
   otMinutes: number;
-  otPay: number;
-  deductions: number;
-  estimatedNetSalary: number;
   annualUsed: number;
   casualUsed: number;
   medicalUsed: number;

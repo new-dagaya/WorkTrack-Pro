@@ -1,7 +1,6 @@
 import {
   AttendanceRecord,
   AttendanceStatus,
-  DeductionRule,
   JobProfile,
   LeaveCategory,
   MonthlyStats,
@@ -108,21 +107,6 @@ export function getRecordOtMinutes(record: AttendanceRecord, job: JobProfile): n
   return worked - shiftDuration;
 }
 
-export function getDailyDeductionRate(job: JobProfile): number {
-  if (job.deductionRule === DeductionRule.FIXED_DAILY) {
-    return Math.max(0, job.fixedDailyDeduction || 0);
-  }
-  if (job.deductionRule === DeductionRule.WORKING_22) {
-    return job.basicSalary / 22;
-  }
-  return job.basicSalary / 30;
-}
-
-export function formatLKR(amount: number): string {
-  const rounded = Math.round(amount);
-  return `LKR ${rounded.toLocaleString('en-US')}`;
-}
-
 export function calculateMonthlyStats(
   recordsMap: Record<string, AttendanceRecord>,
   job: JobProfile,
@@ -137,6 +121,7 @@ export function calculateMonthlyStats(
   let shortLeaveCount = 0;
   let fullLeaveDays = 0;
   let holidayDays = 0;
+  let totalWorkedMinutes = 0;
   let totalOutingMinutes = 0;
   let otMinutes = 0;
 
@@ -146,6 +131,7 @@ export function calculateMonthlyStats(
   let noPayDays = 0;
 
   for (const r of monthRecords) {
+    totalWorkedMinutes += getRecordWorkedMinutes(r);
     totalOutingMinutes += getTotalOutingsMinutes(r.outings || []);
     otMinutes += getRecordOtMinutes(r, job);
 
@@ -184,19 +170,6 @@ export function calculateMonthlyStats(
   }
 
   const workingDays = presentDays + halfDays * 0.5;
-  const otPay = (otMinutes / 60) * (job.otHourlyRate || 0);
-  const dailyRate = getDailyDeductionRate(job);
-  const shortLeaveQuota = job.quotas?.shortLeave ?? 2;
-  const basicSalary = Number(job.basicSalary) || 0;
-
-  // Excess short leaves beyond monthly quota deduct 0.25 day each
-  const excessShortLeaves = Math.max(0, shortLeaveCount - shortLeaveQuota);
-  const deductions = noPayDays * dailyRate + excessShortLeaves * dailyRate * 0.25;
-
-  const hasRecords = monthRecords.length > 0;
-  const estimatedNetSalary = hasRecords
-    ? Math.max(0, basicSalary + otPay - deductions)
-    : basicSalary;
 
   return {
     monthKey,
@@ -207,11 +180,9 @@ export function calculateMonthlyStats(
     shortLeaveCount,
     fullLeaveDays,
     holidayDays,
+    totalWorkedMinutes,
     totalOutingMinutes,
     otMinutes,
-    otPay,
-    deductions,
-    estimatedNetSalary,
     annualUsed,
     casualUsed,
     medicalUsed,
@@ -355,10 +326,13 @@ export function exportMonthlyCsv(
       formatMonthLabel(monthKey),
       `Company: ${job.companyName}`,
       `Working Days: ${stats.workingDays}`,
-      `Basic: ${job.basicSalary}`,
-      `OT Pay: ${Math.round(stats.otPay)}`,
-      `Deductions: ${Math.round(stats.deductions)}`,
-      `Est. Net Salary (LKR): ${Math.round(stats.estimatedNetSalary)}`,
+      `Total Worked: ${formatDuration(stats.totalWorkedMinutes)}`,
+      `Extra Hours: ${formatDuration(stats.otMinutes)}`,
+      `Total Outings: ${formatDuration(stats.totalOutingMinutes)}`,
+      `Full Leaves: ${stats.fullLeaveDays}`,
+      `Half Days: ${stats.halfDays}`,
+      `Short Leaves: ${stats.shortLeaveCount}`,
+      `Holidays: ${stats.holidayDays}`,
     ].map(escapeCsvCell)
   );
 

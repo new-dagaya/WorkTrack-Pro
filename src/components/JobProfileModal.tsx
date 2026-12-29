@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { DeductionRule, JobProfile } from '../types';
+import { JobProfile } from '../types';
 import { getTodayDateId } from '../lib/calculations';
-import { CustomSelect, SelectOption } from './CustomSelect';
 
 interface JobProfileModalProps {
   isOpen: boolean;
@@ -12,24 +11,6 @@ interface JobProfileModalProps {
   onSave: (job: JobProfile) => Promise<void> | void;
   onDelete?: (jobId: string) => Promise<void> | void;
 }
-
-const DEDUCTION_OPTIONS: SelectOption<DeductionRule>[] = [
-  {
-    value: DeductionRule.STANDARD_30,
-    label: 'Basic Salary / 30 days',
-    subtitle: 'Standard calendar month deduction rate',
-  },
-  {
-    value: DeductionRule.WORKING_22,
-    label: 'Basic Salary / 22 days',
-    subtitle: 'Working-day pro-rata deduction rate',
-  },
-  {
-    value: DeductionRule.FIXED_DAILY,
-    label: 'Fixed Daily Deduction (LKR)',
-    subtitle: 'Specify custom daily deduction amount',
-  },
-];
 
 export const JobProfileModal: React.FC<JobProfileModalProps> = ({
   isOpen,
@@ -43,10 +24,6 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
   const [startDate, setStartDate] = useState(getTodayDateId());
   const [defaultInTime, setDefaultInTime] = useState('08:30');
   const [defaultOutTime, setDefaultOutTime] = useState('17:00');
-  const [basicSalary, setBasicSalary] = useState('120000');
-  const [otHourlyRate, setOtHourlyRate] = useState('1000');
-  const [deductionRule, setDeductionRule] = useState<DeductionRule>(DeductionRule.STANDARD_30);
-  const [fixedDailyDeduction, setFixedDailyDeduction] = useState('4000');
   const [annualQuota, setAnnualQuota] = useState('14');
   const [casualQuota, setCasualQuota] = useState('7');
   const [medicalQuota, setMedicalQuota] = useState('7');
@@ -64,10 +41,6 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
       setStartDate(editingJob.startDate || getTodayDateId());
       setDefaultInTime(editingJob.defaultInTime || '08:30');
       setDefaultOutTime(editingJob.defaultOutTime || '17:00');
-      setBasicSalary(String(editingJob.basicSalary ?? 0));
-      setOtHourlyRate(String(editingJob.otHourlyRate ?? 0));
-      setDeductionRule(editingJob.deductionRule || DeductionRule.STANDARD_30);
-      setFixedDailyDeduction(String(editingJob.fixedDailyDeduction || 0));
       setAnnualQuota(String(editingJob.quotas?.annual ?? 14));
       setCasualQuota(String(editingJob.quotas?.casual ?? 7));
       setMedicalQuota(String(editingJob.quotas?.medical ?? 7));
@@ -77,10 +50,6 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
       setStartDate(getTodayDateId());
       setDefaultInTime('08:30');
       setDefaultOutTime('17:00');
-      setBasicSalary('100000');
-      setOtHourlyRate('850');
-      setDeductionRule(DeductionRule.STANDARD_30);
-      setFixedDailyDeduction('3500');
       setAnnualQuota('14');
       setCasualQuota('7');
       setMedicalQuota('7');
@@ -99,15 +68,12 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
     setSaving(true);
     try {
       const job: JobProfile = {
+        ...(editingJob ? editingJob : {}),
         id: editingJob ? editingJob.id : `job_${Date.now()}`,
         companyName: companyName.trim(),
         startDate: startDate || getTodayDateId(),
         defaultInTime: defaultInTime || '08:30',
         defaultOutTime: defaultOutTime || '17:00',
-        basicSalary: Math.max(0, Number(basicSalary) || 0),
-        otHourlyRate: Math.max(0, Number(otHourlyRate) || 0),
-        deductionRule,
-        fixedDailyDeduction: Math.max(0, Number(fixedDailyDeduction) || 0),
         quotas: {
           annual: Math.max(0, Number(annualQuota) || 0),
           casual: Math.max(0, Number(casualQuota) || 0),
@@ -193,57 +159,6 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
               />
             </div>
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Basic Monthly Salary (LKR)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="500"
-                value={basicSalary}
-                onChange={(e) => setBasicSalary(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/85 dark:bg-[#08100c]/90 border border-slate-300 dark:border-[#00ff88]/25 text-sm font-mono-tabular text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00b862] dark:focus:ring-[#00ff88]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                OT Rate (LKR / hr)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="50"
-                value={otHourlyRate}
-                onChange={(e) => setOtHourlyRate(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/85 dark:bg-[#08100c]/90 border border-slate-300 dark:border-[#00ff88]/25 text-sm font-mono-tabular text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00b862] dark:focus:ring-[#00ff88]"
-              />
-            </div>
-          </div>
-
-          <CustomSelect
-            label="Unpaid Leave Deduction Rule"
-            value={deductionRule}
-            options={DEDUCTION_OPTIONS}
-            onChange={(val) => setDeductionRule(val)}
-          />
-
-          {deductionRule === DeductionRule.FIXED_DAILY && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Fixed Daily Deduction (LKR)
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={fixedDailyDeduction}
-                onChange={(e) => setFixedDailyDeduction(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/85 dark:bg-[#08100c]/90 border border-slate-300 dark:border-[#00ff88]/25 text-sm font-mono-tabular text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00b862] dark:focus:ring-[#00ff88]"
-              />
-            </div>
-          )}
 
           <div className="pt-2 border-t border-slate-200/70 dark:border-white/10">
             <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2.5">

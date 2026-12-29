@@ -23,7 +23,6 @@ import {
   User,
 } from './lib/firebase';
 import {
-  formatLKR,
   getCurrentTimeHHMM,
   getTodayDateId,
 } from './lib/calculations';
@@ -226,7 +225,7 @@ function WorkTrackApp() {
       jobs.map((j) => ({
         value: j.id,
         label: j.companyName,
-        subtitle: `${formatLKR(j.basicSalary)} · Shift ${j.defaultInTime}–${j.defaultOutTime}`,
+        subtitle: `Shift ${j.defaultInTime}–${j.defaultOutTime} · ${j.quotas?.annual ?? 14}A · ${j.quotas?.casual ?? 7}C · ${j.quotas?.medical ?? 7}M`,
       })),
     [jobs]
   );
@@ -521,7 +520,7 @@ function WorkTrackApp() {
               Add your first Job Profile
             </h1>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Set your company shift schedule, basic LKR salary, OT rate, and leave quotas to start tracking attendance.
+              Set your company shift schedule and leave quotas to start tracking attendance and gate passes.
             </p>
             <button
               type="button"
