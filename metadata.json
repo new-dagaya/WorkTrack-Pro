@@ -1,0 +1,6 @@
+{
+  "name": "WorkTrack",
+  "description": "WorkTrack — Attendance, Gate Pass, Leave Quota, and Salary Tracker built for web and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

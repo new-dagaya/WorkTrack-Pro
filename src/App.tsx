@@ -1,0 +1,571 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Briefcase,
+  ClipboardList,
+  LayoutDashboard,
+  Pencil,
+  Plus,
+  Settings as SettingsIcon,
+} from 'lucide-react';
+import {
+  auth,
+  deleteAttendanceRecord,
+  deleteJobProfile,
+  emailToUsername,
+  logoutUser,
+  onAuthStateChanged,
+  saveAttendanceRecord,
+  saveJobProfile,
+  subscribeToAttendance,
+  subscribeToJobs,
+  User,
+} from './lib/firebase';
+import {
+  formatLKR,
+  getCurrentTimeHHMM,
+  getTodayDateId,
+} from './lib/calculations';
+import { createDemoDataset } from './lib/demoData';
+import {
+  ActiveTab,
+  AttendanceRecord,
+  AttendanceStatus,
+  JobProfile,
+  ThemeMode,
+} from './types';
+import { AuthScreen } from './components/AuthScreen';
+import { PinLockScreen } from './components/PinLockScreen';
+import { CustomSelect, SelectOption } from './components/CustomSelect';
+import { DashboardTab } from './components/DashboardTab';
+import { AttendanceTab } from './components/AttendanceTab';
+import { JobProfileModal } from './components/JobProfileModal';
+import { AttendanceLogModal } from './components/AttendanceLogModal';
+import { DEFAULT_GITHUB_REPO, SettingsModal } from './components/SettingsModal';
+
+const THEME_STORAGE_KEY = 'worktrack_theme';
+const PIN_STORAGE_KEY = 'worktrack_pin_code';
+const REPO_STORAGE_KEY = 'worktrack_github_repo';
+const ACTIVE_JOB_STORAGE_KEY = 'worktrack_active_job';
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  const [pinCode, setPinCode] = useState<string | null>(() => {
+    const saved = localStorage.getItem(PIN_STORAGE_KEY);
+    return saved && /^\d{4}$/.test(saved) ? saved : null;
+  });
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+    const saved = localStorage.getItem(PIN_STORAGE_KEY);
+    return !(saved && /^\d{4}$/.test(saved));
+  });
+
+  const [githubRepo, setGithubRepo] = useState<string>(() => {
+    return localStorage.getItem(REPO_STORAGE_KEY) || DEFAULT_GITHUB_REPO;
+  });
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+
+  const [jobs, setJobs] = useState<JobProfile[]>([]);
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+  const [attendanceByJob, setAttendanceByJob] = useState<
+    Record<string, Record<string, AttendanceRecord>>
+  >({});
+
+  const [activeJobId, setActiveJobId] = useState<string>(
+    () => localStorage.getItem(ACTIVE_JOB_STORAGE_KEY) || ''
+  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() =>
+    getTodayDateId().slice(0, 7)
+  );
+
+  // Modals
+  const [jobModalOpen, setJobModalOpen] = useState(false);
+  const [editingJob, setEditingJob] = useState<JobProfile | null>(null);
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [logModalDateId, setLogModalDateId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Sync Tailwind dark class & browser theme-color
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#050807' : '#f4f9f6');
+    }
+  }, [theme]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser && !isDemoMode) {
+        setJobs([]);
+        setAttendanceByJob({});
+        setJobsLoaded(false);
+      }
+    });
+    return unsub;
+  }, [isDemoMode]);
+
+  // Subscribe to Firestore Jobs when signed in with Firebase
+  useEffect(() => {
+    if (isDemoMode || !user) return;
+    setJobsLoaded(false);
+    const unsub = subscribeToJobs(user.uid, (fetchedJobs) => {
+      setJobs(fetchedJobs);
+      setJobsLoaded(true);
+      setActiveJobId((prev) => {
+        if (prev && fetchedJobs.some((j) => j.id === prev)) return prev;
+        return fetchedJobs[0]?.id || '';
+      });
+    });
+    return unsub;
+  }, [user, isDemoMode]);
+
+  // Subscribe to Firestore Attendance for the active job
+  useEffect(() => {
+    if (isDemoMode || !user || !activeJobId) return;
+    const unsub = subscribeToAttendance(user.uid, activeJobId, (recordsMap) => {
+      setAttendanceByJob((prev) => ({
+        ...prev,
+        [activeJobId]: recordsMap,
+      }));
+    });
+    return unsub;
+  }, [user, isDemoMode, activeJobId]);
+
+  // Persist active job selection locally for 0ms restore
+  useEffect(() => {
+    if (activeJobId) {
+      localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, activeJobId);
+    }
+  }, [activeJobId]);
+
+  const activeJob = useMemo(
+    () => jobs.find((j) => j.id === activeJobId) || jobs[0] || null,
+    [jobs, activeJobId]
+  );
+
+  const activeRecordsMap = useMemo(() => {
+    if (!activeJob) return {};
+    return attendanceByJob[activeJob.id] || {};
+  }, [attendanceByJob, activeJob]);
+
+  const jobOptions: SelectOption<string>[] = useMemo(
+    () =>
+      jobs.map((j) => ({
+        value: j.id,
+        label: j.companyName,
+        subtitle: `${formatLKR(j.basicSalary)} · Shift ${j.defaultInTime}–${j.defaultOutTime}`,
+      })),
+    [jobs]
+  );
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const handleSavePin = (nextPin: string | null) => {
+    setPinCode(nextPin);
+    if (nextPin) {
+      localStorage.setItem(PIN_STORAGE_KEY, nextPin);
+    } else {
+      localStorage.removeItem(PIN_STORAGE_KEY);
+    }
+  };
+
+  const handleSaveGithubRepo = (repo: string) => {
+    setGithubRepo(repo);
+    localStorage.setItem(REPO_STORAGE_KEY, repo);
+  };
+
+  const handleStartDemo = () => {
+    const demo = createDemoDataset();
+    setIsDemoMode(true);
+    setJobs(demo.jobs);
+    setAttendanceByJob(demo.attendanceByJob);
+    setActiveJobId(demo.jobs[0].id);
+    setJobsLoaded(true);
+    setSelectedMonthKey(getTodayDateId().slice(0, 7));
+  };
+
+  const handleSignOut = async () => {
+    setSettingsOpen(false);
+    if (isDemoMode) {
+      setIsDemoMode(false);
+      setJobs([]);
+      setAttendanceByJob({});
+      setActiveJobId('');
+      setJobsLoaded(false);
+      return;
+    }
+    await logoutUser();
+  };
+
+  const handleSaveJob = async (job: JobProfile) => {
+    if (isDemoMode) {
+      setJobs((prev) => {
+        const exists = prev.some((j) => j.id === job.id);
+        return exists ? prev.map((j) => (j.id === job.id ? job : j)) : [...prev, job];
+      });
+      setActiveJobId(job.id);
+      return;
+    }
+    if (!user) return;
+    await saveJobProfile(user.uid, job);
+    setActiveJobId(job.id);
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    if (isDemoMode) {
+      setJobs((prev) => {
+        const remaining = prev.filter((j) => j.id !== jobId);
+        if (activeJobId === jobId) {
+          setActiveJobId(remaining[0]?.id || '');
+        }
+        return remaining;
+      });
+      return;
+    }
+    if (!user) return;
+    await deleteJobProfile(user.uid, jobId);
+    const remaining = jobs.filter((j) => j.id !== jobId);
+    setActiveJobId(remaining[0]?.id || '');
+  };
+
+  const handleSaveRecord = async (record: AttendanceRecord) => {
+    if (!activeJob) return;
+    if (isDemoMode) {
+      setAttendanceByJob((prev) => ({
+        ...prev,
+        [activeJob.id]: {
+          ...(prev[activeJob.id] || {}),
+          [record.dateId]: record,
+        },
+      }));
+      return;
+    }
+    if (!user) return;
+    await saveAttendanceRecord(user.uid, activeJob.id, record);
+  };
+
+  const handleDeleteRecord = async (dateId: string) => {
+    if (!activeJob) return;
+    if (isDemoMode) {
+      setAttendanceByJob((prev) => {
+        const nextMap = { ...(prev[activeJob.id] || {}) };
+        delete nextMap[dateId];
+        return { ...prev, [activeJob.id]: nextMap };
+      });
+      return;
+    }
+    if (!user) return;
+    await deleteAttendanceRecord(user.uid, activeJob.id, dateId);
+  };
+
+  const handleQuickClockIn = async () => {
+    if (!activeJob) return;
+    const todayId = getTodayDateId();
+    const existing = activeRecordsMap[todayId];
+    const now = getCurrentTimeHHMM();
+    const record: AttendanceRecord = {
+      dateId: todayId,
+      status: existing?.status || AttendanceStatus.PRESENT,
+      leaveCategory: existing?.leaveCategory,
+      inTime: now,
+      outTime: existing?.outTime || '',
+      outings: existing?.outings || [],
+      notes: existing?.notes || '',
+      updatedAt: Date.now(),
+    };
+    await handleSaveRecord(record);
+  };
+
+  const handleQuickClockOut = async () => {
+    if (!activeJob) return;
+    const todayId = getTodayDateId();
+    const existing = activeRecordsMap[todayId];
+    const now = getCurrentTimeHHMM();
+    const record: AttendanceRecord = {
+      dateId: todayId,
+      status: existing?.status || AttendanceStatus.PRESENT,
+      leaveCategory: existing?.leaveCategory,
+      inTime: existing?.inTime || activeJob.defaultInTime,
+      outTime: now,
+      outings: existing?.outings || [],
+      notes: existing?.notes || '',
+      updatedAt: Date.now(),
+    };
+    await handleSaveRecord(record);
+  };
+
+  const handleOpenDateLog = (dateId: string) => {
+    setLogModalDateId(dateId);
+    setLogModalOpen(true);
+  };
+
+  // PIN Gate on launch
+  if (pinCode && !isUnlocked) {
+    return <PinLockScreen expectedPin={pinCode} onUnlock={() => setIsUnlocked(true)} />;
+  }
+
+  // Initial Firebase Auth hydration
+  if (!authReady && !isDemoMode) {
+    return (
+      <div className="min-h-screen bg-[#f4f9f6] dark:bg-[#050807] flex items-center justify-center">
+        <div className="text-xl font-extrabold tracking-tight">
+          <span className="text-slate-900 dark:text-white">Work</span>
+          <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Unauthenticated -> AuthScreen
+  if (!user && !isDemoMode) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onStartDemo={handleStartDemo}
+      />
+    );
+  }
+
+  const displayUsername = isDemoMode ? 'demo.user' : emailToUsername(user?.email);
+
+  return (
+    <div className="min-h-screen bg-[#f4f9f6] dark:bg-[#050807] text-slate-900 dark:text-white pb-24 md:pb-10 relative overflow-x-hidden">
+      {/* Atmospheric subtle glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-36 left-1/2 -translate-x-1/2 w-[620px] h-[300px] rounded-full bg-[#00ff88]/12 dark:bg-[#00ff88]/10 blur-[120px]"
+      />
+
+      {/* Sticky Top Header with Android safe-area top padding */}
+      <header className="sticky top-0 z-30 safe-top bg-[#f4f9f6]/85 dark:bg-[#050807]/85 backdrop-blur-xl border-b border-emerald-600/15 dark:border-[#00ff88]/15">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <span className="text-xl font-extrabold tracking-tight whitespace-nowrap shrink-0">
+            <span className="text-slate-900 dark:text-white">Work</span>
+            <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
+          </span>
+
+          {/* Desktop Navigation Tabs */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'dashboard'
+                  ? 'border-[#00b862] dark:border-[#00ff88] text-slate-900 dark:text-[#00ff88]'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('attendance')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'attendance'
+                  ? 'border-[#00b862] dark:border-[#00ff88] text-slate-900 dark:text-[#00ff88]'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Attendance &amp; Gate Passes
+            </button>
+          </nav>
+
+          {/* Top-Right Settings Gear Icon */}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open Settings"
+            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/8 hover:text-[#00b862] dark:hover:text-[#00ff88] transition-colors shrink-0"
+          >
+            <SettingsIcon className="w-5 h-5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 space-y-5 relative z-10">
+        {/* MULTI-JOB PROFILE SWITCHER directly below top bar */}
+        <section className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+          <div className="flex-1 min-w-[220px]">
+            <CustomSelect
+              value={activeJob?.id || ''}
+              options={jobOptions}
+              onChange={(id) => setActiveJobId(id)}
+              placeholder="Select or create a job profile"
+              leadingIcon={<Briefcase className="w-4 h-4" />}
+              disabled={jobs.length === 0}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {activeJob && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingJob(activeJob);
+                  setJobModalOpen(true);
+                }}
+                aria-label="Edit active job profile"
+                className="min-h-[44px] px-3.5 rounded-xl glass-card inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#00b862]/50 dark:hover:border-[#00ff88]/50 whitespace-nowrap"
+              >
+                <Pencil className="w-4 h-4 text-[#00b862] dark:text-[#00ff88]" />
+                <span>Edit Job</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingJob(null);
+                setJobModalOpen(true);
+              }}
+              className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Job</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Empty / Loading Jobs State */}
+        {!jobsLoaded && !isDemoMode ? (
+          <div className="glass-card rounded-3xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            Loading your job profiles...
+          </div>
+        ) : !activeJob ? (
+          <div className="glass-card rounded-3xl p-8 sm:p-10 text-center max-w-lg mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-[#00b862]/15 dark:bg-[#00ff88]/15 text-[#00b862] dark:text-[#00ff88] flex items-center justify-center mx-auto mb-4">
+              <Briefcase className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+              Add your first Job Profile
+            </h1>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+              Set your company shift schedule, basic LKR salary, OT rate, and leave quotas to start tracking attendance.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingJob(null);
+                setJobModalOpen(true);
+              }}
+              className="mt-5 min-h-[48px] px-6 rounded-xl inline-flex items-center gap-2 text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Job Profile</span>
+            </button>
+          </div>
+        ) : activeTab === 'dashboard' ? (
+          <DashboardTab
+            job={activeJob}
+            recordsMap={activeRecordsMap}
+            selectedMonthKey={selectedMonthKey}
+            onChangeMonth={setSelectedMonthKey}
+            onOpenDateLog={handleOpenDateLog}
+            onQuickClockIn={handleQuickClockIn}
+            onQuickClockOut={handleQuickClockOut}
+          />
+        ) : (
+          <AttendanceTab
+            job={activeJob}
+            recordsMap={activeRecordsMap}
+            selectedMonthKey={selectedMonthKey}
+            onChangeMonth={setSelectedMonthKey}
+            onAddLog={(dateId) => handleOpenDateLog(dateId || getTodayDateId())}
+            onEditLog={(rec) => handleOpenDateLog(rec.dateId)}
+            onDeleteLog={handleDeleteRecord}
+          />
+        )}
+      </main>
+
+      {/* Mobile Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Primary mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#f4f9f6]/92 dark:bg-[#050807]/92 backdrop-blur-xl border-t border-emerald-600/15 dark:border-[#00ff88]/15 safe-bottom"
+      >
+        <div className="grid grid-cols-2 h-14 max-w-md mx-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              activeTab === 'dashboard'
+                ? 'text-[#00a859] dark:text-[#00ff88]'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5" />
+            <span className="text-[11px] font-semibold">Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('attendance')}
+            className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              activeTab === 'attendance'
+                ? 'text-[#00a859] dark:text-[#00ff88]'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <ClipboardList className="w-5 h-5" />
+            <span className="text-[11px] font-semibold">Attendance</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Modals */}
+      <JobProfileModal
+        isOpen={jobModalOpen}
+        editingJob={editingJob}
+        canDelete={jobs.length > 1 || !isDemoMode}
+        onClose={() => setJobModalOpen(false)}
+        onSave={handleSaveJob}
+        onDelete={handleDeleteJob}
+      />
+
+      {activeJob && (
+        <AttendanceLogModal
+          isOpen={logModalOpen}
+          initialDateId={logModalDateId}
+          existingRecord={logModalDateId ? activeRecordsMap[logModalDateId] || null : null}
+          job={activeJob}
+          onClose={() => setLogModalOpen(false)}
+          onSave={handleSaveRecord}
+          onDelete={handleDeleteRecord}
+        />
+      )}
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        pinCode={pinCode}
+        onSavePin={handleSavePin}
+        githubRepo={githubRepo}
+        onSaveGithubRepo={handleSaveGithubRepo}
+        username={displayUsername}
+        isDemoMode={isDemoMode}
+        onSignOut={handleSignOut}
+      />
+    </div>
+  );
+}

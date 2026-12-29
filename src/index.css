@@ -1,0 +1,93 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-canvas: #f4f9f6;
+    --glass-surface: rgba(255, 255, 255, 0.82);
+    --glass-surface-elevated: rgba(255, 255, 255, 0.94);
+    --glass-border: rgba(0, 168, 90, 0.22);
+    --accent-primary: #00b862;
+    --accent-neon: #00ff88;
+    --text-primary: #0f172a;
+    --text-muted: #475569;
+  }
+
+  .dark {
+    --bg-canvas: #050807;
+    --glass-surface: rgba(15, 25, 20, 0.7);
+    --glass-surface-elevated: rgba(18, 30, 24, 0.88);
+    --glass-border: rgba(0, 255, 136, 0.25);
+    --accent-primary: #00ff88;
+    --accent-neon: #00ff88;
+    --text-primary: #f8fafc;
+    --text-muted: #94a3b8;
+  }
+
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.glass-card {
+  background: var(--glass-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 8px 32px -12px rgba(0, 0, 0, 0.14);
+}
+
+.dark .glass-card {
+  box-shadow: 0 10px 36px -14px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(0, 255, 136, 0.08);
+}
+
+.glass-elevated {
+  background: var(--glass-surface-elevated);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--glass-border);
+}
+
+.safe-top {
+  padding-top: max(1.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+}
+
+.neon-glow-btn {
+  box-shadow: 0 0 22px -4px rgba(0, 255, 136, 0.45);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 255, 136, 0.22);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
