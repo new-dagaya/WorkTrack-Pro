@@ -13,17 +13,14 @@ import {
   initializeFirestore,
   getFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
   collection,
   doc,
   setDoc,
   deleteDoc,
   onSnapshot,
-  query,
-  orderBy,
   Firestore,
 } from 'firebase/firestore';
-import { AttendanceRecord, JobProfile } from '../types';
+import { AttendanceRecord, AttendanceStatus, DeductionRule, JobProfile } from '../types';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAZGlUiXWvWcSz2Fk-oyl6jNqywLq5HRy8',
@@ -44,9 +41,7 @@ setPersistence(auth, browserLocalPersistence).catch(() => {
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
-    }),
+    localCache: persistentLocalCache({}),
   });
 } catch {
   dbInstance = getFirestore(app);
@@ -76,12 +71,12 @@ export function validateUsername(username: string): string | null {
 }
 
 export async function loginWithUsername(username: string, password: string) {
-  await setPersistence(auth, browserLocalPersistence);
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
   return signInWithEmailAndPassword(auth, usernameToEmail(username), password);
 }
 
 export async function registerWithUsername(username: string, password: string) {
-  await setPersistence(auth, browserLocalPersistence);
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
   return createUserWithEmailAndPassword(auth, usernameToEmail(username), password);
 }
 
@@ -92,6 +87,31 @@ export async function logoutUser() {
 export { onAuthStateChanged };
 export type { User };
 
+function normalizeJobProfile(id: string, raw: Record<string, unknown>): JobProfile {
+  const rawQuotas = (raw.quotas && typeof raw.quotas === 'object' ? raw.quotas : {}) as Record<
+    string,
+    unknown
+  >;
+  return {
+    id,
+    companyName: String(raw.companyName || raw.name || 'My Job'),
+    startDate: String(raw.startDate || ''),
+    defaultInTime: String(raw.defaultInTime || '08:30'),
+    defaultOutTime: String(raw.defaultOutTime || '17:00'),
+    basicSalary: Number(raw.basicSalary) || 0,
+    otHourlyRate: Number(raw.otHourlyRate) || 0,
+    deductionRule: (raw.deductionRule as DeductionRule) || DeductionRule.STANDARD_30,
+    fixedDailyDeduction: Number(raw.fixedDailyDeduction) || 0,
+    quotas: {
+      annual: Number(rawQuotas.annual ?? 14),
+      casual: Number(rawQuotas.casual ?? 7),
+      medical: Number(rawQuotas.medical ?? 7),
+      shortLeave: Number(rawQuotas.shortLeave ?? 2),
+    },
+    createdAt: Number(raw.createdAt) || 0,
+  };
+}
+
 // Firestore paths strictly isolated under users/{uid}/jobs/{jobId}
 export function subscribeToJobs(
   uid: string,
@@ -99,14 +119,12 @@ export function subscribeToJobs(
   onError?: (err: Error) => void
 ) {
   const jobsRef = collection(db, 'users', uid, 'jobs');
-  const q = query(jobsRef, orderBy('createdAt', 'asc'));
   return onSnapshot(
-    q,
+    jobsRef,
     (snapshot) => {
-      const list: JobProfile[] = snapshot.docs.map((d) => ({
-        ...(d.data() as Omit<JobProfile, 'id'>),
-        id: d.id,
-      }));
+      const list: JobProfile[] = snapshot.docs
+        .map((d) => normalizeJobProfile(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.createdAt - b.createdAt);
       onData(list);
     },
     (err) => {
@@ -138,11 +156,16 @@ export function subscribeToAttendance(
     (snapshot) => {
       const map: Record<string, AttendanceRecord> = {};
       snapshot.docs.forEach((d) => {
-        const data = d.data() as AttendanceRecord;
+        const data = d.data() as Partial<AttendanceRecord>;
         map[d.id] = {
-          ...data,
           dateId: d.id,
+          status: data.status || AttendanceStatus.PRESENT,
+          ...(data.leaveCategory ? { leaveCategory: data.leaveCategory } : {}),
+          inTime: data.inTime || '',
+          outTime: data.outTime || '',
           outings: Array.isArray(data.outings) ? data.outings : [],
+          notes: data.notes || '',
+          updatedAt: Number(data.updatedAt) || 0,
         };
       });
       onData(map);

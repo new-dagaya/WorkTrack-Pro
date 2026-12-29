@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Briefcase,
   ClipboardList,
   LayoutDashboard,
   Pencil,
   Plus,
+  RotateCcw,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import {
@@ -41,13 +43,68 @@ import { AttendanceTab } from './components/AttendanceTab';
 import { JobProfileModal } from './components/JobProfileModal';
 import { AttendanceLogModal } from './components/AttendanceLogModal';
 import { DEFAULT_GITHUB_REPO, SettingsModal } from './components/SettingsModal';
+import { WorkTrackLogo } from './components/WorkTrackLogo';
 
 const THEME_STORAGE_KEY = 'worktrack_theme';
 const PIN_STORAGE_KEY = 'worktrack_pin_code';
 const REPO_STORAGE_KEY = 'worktrack_github_repo';
 const ACTIVE_JOB_STORAGE_KEY = 'worktrack_active_job';
 
-export default function App() {
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = {
+    hasError: false,
+    errorMessage: '',
+  };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'An unexpected application error occurred.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('WorkTrack ErrorBoundary caught:', error, info);
+  }
+
+  handleReload = () => {
+    window.location.reload();
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-[#050807] text-white flex items-center justify-center p-6 safe-top safe-bottom">
+          <div className="w-full max-w-md rounded-3xl bg-[#0f1914]/90 border border-[#00ff88]/30 p-6 sm:p-8 text-center space-y-4 shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-7 h-7" />
+            </div>
+            <h1 className="text-xl font-bold text-white">Something went wrong</h1>
+            <p className="text-sm text-slate-300 break-words leading-relaxed">
+              {this.state.errorMessage}
+            </p>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="w-full min-h-[48px] px-5 rounded-xl inline-flex items-center justify-center gap-2 text-sm font-bold bg-[#00ff88] text-[#04120b] hover:opacity-95 transition-opacity"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reload App</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function WorkTrackApp() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     return saved === 'light' ? 'light' : 'dark';
@@ -325,10 +382,11 @@ export default function App() {
   // Initial Firebase Auth hydration
   if (!authReady && !isDemoMode) {
     return (
-      <div className="min-h-screen bg-[#f4f9f6] dark:bg-[#050807] flex items-center justify-center">
+      <div className="min-h-screen bg-[#050807] flex flex-col items-center justify-center gap-3">
+        <WorkTrackLogo size={52} />
         <div className="text-xl font-extrabold tracking-tight">
-          <span className="text-slate-900 dark:text-white">Work</span>
-          <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
+          <span className="text-white">Work</span>
+          <span className="text-[#00ff88]">Track</span>
         </div>
       </div>
     );
@@ -358,10 +416,13 @@ export default function App() {
       {/* Sticky Top Header with Android safe-area top padding */}
       <header className="sticky top-0 z-30 safe-top bg-[#f4f9f6]/85 dark:bg-[#050807]/85 backdrop-blur-xl border-b border-emerald-600/15 dark:border-[#00ff88]/15">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <span className="text-xl font-extrabold tracking-tight whitespace-nowrap shrink-0">
-            <span className="text-slate-900 dark:text-white">Work</span>
-            <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
-          </span>
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <WorkTrackLogo size={32} />
+            <span className="text-xl font-extrabold tracking-tight">
+              <span className="text-slate-900 dark:text-white">Work</span>
+              <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
+            </span>
+          </div>
 
           {/* Desktop Navigation Tabs */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
@@ -567,5 +628,13 @@ export default function App() {
         onSignOut={handleSignOut}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <WorkTrackApp />
+    </ErrorBoundary>
   );
 }

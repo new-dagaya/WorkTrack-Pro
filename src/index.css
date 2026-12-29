@@ -25,12 +25,20 @@
   }
 
   html,
-  body {
+  body,
+  #root {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--bg-canvas);
+    background-color: #050807;
     color: var(--text-primary);
     overflow-x: hidden;
+    min-height: 100%;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  html:not(.dark),
+  html:not(.dark) body,
+  html:not(.dark) #root {
+    background-color: var(--bg-canvas);
   }
 
   .font-mono-tabular {

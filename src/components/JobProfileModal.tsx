@@ -60,18 +60,18 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
     setError(null);
     setConfirmDelete(false);
     if (editingJob) {
-      setCompanyName(editingJob.companyName);
-      setStartDate(editingJob.startDate);
-      setDefaultInTime(editingJob.defaultInTime);
-      setDefaultOutTime(editingJob.defaultOutTime);
-      setBasicSalary(String(editingJob.basicSalary));
-      setOtHourlyRate(String(editingJob.otHourlyRate));
-      setDeductionRule(editingJob.deductionRule);
+      setCompanyName(editingJob.companyName || '');
+      setStartDate(editingJob.startDate || getTodayDateId());
+      setDefaultInTime(editingJob.defaultInTime || '08:30');
+      setDefaultOutTime(editingJob.defaultOutTime || '17:00');
+      setBasicSalary(String(editingJob.basicSalary ?? 0));
+      setOtHourlyRate(String(editingJob.otHourlyRate ?? 0));
+      setDeductionRule(editingJob.deductionRule || DeductionRule.STANDARD_30);
       setFixedDailyDeduction(String(editingJob.fixedDailyDeduction || 0));
-      setAnnualQuota(String(editingJob.quotas.annual));
-      setCasualQuota(String(editingJob.quotas.casual));
-      setMedicalQuota(String(editingJob.quotas.medical));
-      setShortLeaveQuota(String(editingJob.quotas.shortLeave));
+      setAnnualQuota(String(editingJob.quotas?.annual ?? 14));
+      setCasualQuota(String(editingJob.quotas?.casual ?? 7));
+      setMedicalQuota(String(editingJob.quotas?.medical ?? 7));
+      setShortLeaveQuota(String(editingJob.quotas?.shortLeave ?? 2));
     } else {
       setCompanyName('');
       setStartDate(getTodayDateId());

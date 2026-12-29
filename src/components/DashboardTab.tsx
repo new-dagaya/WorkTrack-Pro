@@ -116,10 +116,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const totalLeavesThisMonth =
     stats.fullLeaveDays + stats.halfDays * 0.5 + stats.shortLeaveCount;
 
-  const remainingAnnual = Math.max(0, job.quotas.annual - annualUsage.annual);
-  const remainingCasual = Math.max(0, job.quotas.casual - annualUsage.casual);
-  const remainingMedical = Math.max(0, job.quotas.medical - annualUsage.medical);
-  const remainingShort = Math.max(0, job.quotas.shortLeave - stats.shortLeaveCount);
+  const remainingAnnual = Math.max(0, (job.quotas?.annual ?? 14) - annualUsage.annual);
+  const remainingCasual = Math.max(0, (job.quotas?.casual ?? 7) - annualUsage.casual);
+  const remainingMedical = Math.max(0, (job.quotas?.medical ?? 7) - annualUsage.medical);
+  const remainingShort = Math.max(0, (job.quotas?.shortLeave ?? 2) - stats.shortLeaveCount);
 
   const selectedTrendPoint = trendSeries[activeTrendIndex] || trendSeries[trendSeries.length - 1];
 

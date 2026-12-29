@@ -6,6 +6,7 @@ import {
   validateUsername,
 } from '../lib/firebase';
 import { ThemeMode } from '../types';
+import { WorkTrackLogo } from './WorkTrackLogo';
 
 interface AuthScreenProps {
   theme: ThemeMode;
@@ -72,10 +73,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       {/* Top minimal bar */}
       <div className="w-full max-w-md mx-auto flex items-center justify-between pt-2 relative z-10">
-        <span className="text-xl font-extrabold tracking-tight">
-          <span className="text-slate-900 dark:text-white">Work</span>
-          <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
-        </span>
+        <div className="flex items-center gap-2.5">
+          <WorkTrackLogo size={34} />
+          <span className="text-xl font-extrabold tracking-tight">
+            <span className="text-slate-900 dark:text-white">Work</span>
+            <span className="text-[#00b862] dark:text-[#00ff88]">Track</span>
+          </span>
+        </div>
         <button
           type="button"
           onClick={onToggleTheme}

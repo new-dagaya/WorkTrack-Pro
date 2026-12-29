@@ -186,15 +186,17 @@ export function calculateMonthlyStats(
   const workingDays = presentDays + halfDays * 0.5;
   const otPay = (otMinutes / 60) * (job.otHourlyRate || 0);
   const dailyRate = getDailyDeductionRate(job);
+  const shortLeaveQuota = job.quotas?.shortLeave ?? 2;
+  const basicSalary = Number(job.basicSalary) || 0;
 
   // Excess short leaves beyond monthly quota deduct 0.25 day each
-  const excessShortLeaves = Math.max(0, shortLeaveCount - (job.quotas.shortLeave || 0));
+  const excessShortLeaves = Math.max(0, shortLeaveCount - shortLeaveQuota);
   const deductions = noPayDays * dailyRate + excessShortLeaves * dailyRate * 0.25;
 
   const hasRecords = monthRecords.length > 0;
   const estimatedNetSalary = hasRecords
-    ? Math.max(0, job.basicSalary + otPay - deductions)
-    : job.basicSalary;
+    ? Math.max(0, basicSalary + otPay - deductions)
+    : basicSalary;
 
   return {
     monthKey,
