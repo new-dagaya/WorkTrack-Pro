@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
-  ExternalLink,
   LogOut,
   Moon,
   RefreshCw,
@@ -12,9 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import { ThemeMode } from '../types';
+import {
+  APP_VERSION,
+  compareSemver,
+  DEFAULT_GITHUB_REPO,
+  downloadAndInstallApk,
+  isNativeAndroid,
+} from '../lib/apkUpdater';
 
-export const APP_VERSION = '1.0.0';
-export const DEFAULT_GITHUB_REPO = 'worktrack-app/worktrack';
+export { APP_VERSION, DEFAULT_GITHUB_REPO };
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -38,21 +44,23 @@ interface ReleaseAsset {
 interface GitHubReleaseResponse {
   tag_name?: string;
   name?: string;
+  body?: string;
   html_url?: string;
   assets?: ReleaseAsset[];
 }
 
-function compareSemver(latest: string, current: string): number {
-  const cleanA = latest.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const cleanB = current.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(cleanA.length, cleanB.length);
-  for (let i = 0; i < len; i++) {
-    const a = cleanA[i] || 0;
-    const b = cleanB[i] || 0;
-    if (a > b) return 1;
-    if (a < b) return -1;
-  }
-  return 0;
+interface UpdateState {
+  type: 'latest' | 'available' | 'error' | 'permission_required' | 'installing';
+  message: string;
+  downloadUrl?: string;
+  isDirectApk?: boolean;
+  version?: string;
+  releaseNotes?: string;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -72,12 +80,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pinFeedback, setPinFeedback] = useState<string | null>(null);
   const [repoInput, setRepoInput] = useState(githubRepo);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState<{
-    type: 'latest' | 'available' | 'error';
-    message: string;
-    downloadUrl?: string;
-    version?: string;
-  } | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState(0);
+  const [downloadDetail, setDownloadDetail] = useState('');
+  const [updateStatus, setUpdateStatus] = useState<UpdateState | null>(null);
+
+  useEffect(() => {
+    setRepoInput(githubRepo);
+  }, [githubRepo]);
 
   if (!isOpen) return null;
 
@@ -98,6 +108,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPinFeedback('PIN lock disabled.');
   };
 
+  const handleRepoChange = (value: string) => {
+    setRepoInput(value);
+    const clean = value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '');
+    if (/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(clean)) {
+      onSaveGithubRepo(clean);
+    }
+  };
+
   const handleCheckUpdates = async () => {
     const cleanRepo = repoInput.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '');
     if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(cleanRepo)) {
@@ -111,6 +129,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onSaveGithubRepo(cleanRepo);
     setCheckingUpdate(true);
     setUpdateStatus(null);
+    setDownloadPercent(0);
+    setDownloadDetail('');
 
     try {
       const res = await fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
@@ -132,9 +152,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
 
       const data = (await res.json()) as GitHubReleaseResponse;
-      const latestTag = data.tag_name || 'v1.0.0';
+      const latestTag = data.tag_name || `v${APP_VERSION}`;
       const apkAsset = (data.assets || []).find((a) => a.name.toLowerCase().endsWith('.apk'));
       const downloadUrl = apkAsset?.browser_download_url || data.html_url;
+      const releaseNotes = (data.body || '').trim();
 
       if (compareSemver(latestTag, APP_VERSION) > 0) {
         setUpdateStatus({
@@ -142,6 +163,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           version: latestTag,
           message: `New APK release ${latestTag} is available.`,
           downloadUrl,
+          isDirectApk: Boolean(apkAsset),
+          releaseNotes,
         });
       } else {
         setUpdateStatus({
@@ -159,6 +182,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCheckingUpdate(false);
     }
   };
+
+  const handleDownloadAndInstall = async () => {
+    if (!updateStatus?.downloadUrl) return;
+    if (!updateStatus.isDirectApk) {
+      window.open(updateStatus.downloadUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    setDownloading(true);
+    setDownloadPercent(0);
+    setDownloadDetail('Starting download...');
+
+    try {
+      const result = await downloadAndInstallApk(updateStatus.downloadUrl, (ev) => {
+        setDownloadPercent(ev.percent);
+        if (ev.totalBytes > 0) {
+          setDownloadDetail(`${formatBytes(ev.bytesDownloaded)} / ${formatBytes(ev.totalBytes)}`);
+        } else if (ev.bytesDownloaded > 0) {
+          setDownloadDetail(`${formatBytes(ev.bytesDownloaded)} downloaded`);
+        }
+      });
+
+      if (result.status === 'permission_required') {
+        setUpdateStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                type: 'permission_required',
+                message: result.message,
+              }
+            : null
+        );
+      } else if (result.status === 'installing') {
+        setDownloadPercent(100);
+        setUpdateStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                type: 'installing',
+                message: result.message,
+              }
+            : null
+        );
+      } else {
+        setUpdateStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                type: 'error',
+                message: result.message || 'Unable to install update.',
+              }
+            : null
+        );
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to download APK update. Please try again.';
+      setUpdateStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              type: 'error',
+              message: msg,
+            }
+          : {
+              type: 'error',
+              message: msg,
+            }
+      );
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const showInstallButton =
+    updateStatus &&
+    updateStatus.downloadUrl &&
+    (updateStatus.type === 'available' ||
+      updateStatus.type === 'permission_required' ||
+      updateStatus.type === 'installing');
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 safe-top">
@@ -265,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* 3. In-App APK Update Checker */}
+          {/* 3. In-App APK Auto-Updater */}
           <section className="space-y-2.5">
             <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               In-App APK Updates
@@ -287,8 +390,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   type="text"
                   value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  placeholder="owner/worktrack"
+                  onChange={(e) => handleRepoChange(e.target.value)}
+                  placeholder={DEFAULT_GITHUB_REPO}
                   className="w-full min-h-[42px] px-3 rounded-xl bg-white/85 dark:bg-[#08100c]/90 border border-slate-300 dark:border-[#00ff88]/25 text-xs font-mono-tabular text-slate-900 dark:text-white"
                 />
               </div>
@@ -296,7 +399,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={handleCheckUpdates}
-                disabled={checkingUpdate}
+                disabled={checkingUpdate || downloading}
                 className="w-full min-h-[44px] px-4 rounded-xl flex items-center justify-center gap-2 text-xs font-bold border border-emerald-600/30 dark:border-[#00ff88]/30 text-slate-900 dark:text-[#00ff88] bg-emerald-500/5 dark:bg-[#00ff88]/10 hover:bg-emerald-500/12 disabled:opacity-60"
               >
                 <RefreshCw className={`w-4 h-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
@@ -305,31 +408,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {updateStatus && (
                 <div
-                  className={`p-3 rounded-xl text-xs space-y-2 border ${
-                    updateStatus.type === 'available'
+                  className={`p-3.5 rounded-xl text-xs space-y-2.5 border ${
+                    updateStatus.type === 'available' || updateStatus.type === 'installing'
                       ? 'bg-[#00b862]/10 dark:bg-[#00ff88]/12 border-[#00b862]/30 dark:border-[#00ff88]/35 text-slate-900 dark:text-white'
+                      : updateStatus.type === 'permission_required'
+                      ? 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-200'
                       : updateStatus.type === 'latest'
                       ? 'bg-slate-900/5 dark:bg-white/5 border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200'
                       : 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-medium">
-                    {updateStatus.type !== 'error' && (
-                      <CheckCircle2 className="w-4 h-4 text-[#00a859] dark:text-[#00ff88] shrink-0" />
+                  <div className="flex items-start gap-2 font-medium">
+                    {updateStatus.type === 'error' ? (
+                      <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                    ) : updateStatus.type === 'permission_required' ? (
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-[#00a859] dark:text-[#00ff88] shrink-0 mt-0.5" />
                     )}
-                    <span>{updateStatus.message}</span>
+                    <span className="leading-relaxed">{updateStatus.message}</span>
                   </div>
-                  {updateStatus.type === 'available' && updateStatus.downloadUrl && (
-                    <a
-                      href={updateStatus.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 rounded-lg inline-flex items-center gap-1.5 font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b]"
+
+                  {updateStatus.releaseNotes && (
+                    <div className="rounded-lg bg-black/5 dark:bg-black/30 p-2.5 text-[11px] text-slate-700 dark:text-slate-300 whitespace-pre-wrap break-words max-h-28 overflow-y-auto">
+                      {updateStatus.releaseNotes}
+                    </div>
+                  )}
+
+                  {downloading && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono-tabular font-semibold text-[#008f4c] dark:text-[#00ff88]">
+                        <span>Downloading... {downloadPercent}%</span>
+                        <span>{downloadDetail}</span>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#00b862] dark:bg-[#00ff88] transition-all duration-150"
+                          style={{ width: `${Math.max(4, downloadPercent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {showInstallButton && !downloading && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadAndInstall}
+                      className="w-full min-h-[44px] px-4 rounded-xl inline-flex items-center justify-center gap-2 font-bold text-xs bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 active:scale-[0.99] transition-all"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download APK ({updateStatus.version})</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {updateStatus.type === 'permission_required'
+                          ? 'Retry Download & Install Update'
+                          : isNativeAndroid()
+                          ? 'Download & Install Update'
+                          : `Download APK (${updateStatus.version})`}
+                      </span>
+                    </button>
+                  )}
+
+                  {isNativeAndroid() && updateStatus.type === 'installing' && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Cached APK file is cleaned up automatically after installation.
+                    </p>
                   )}
                 </div>
               )}

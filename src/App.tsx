@@ -41,7 +41,8 @@ import { DashboardTab } from './components/DashboardTab';
 import { AttendanceTab } from './components/AttendanceTab';
 import { JobProfileModal } from './components/JobProfileModal';
 import { AttendanceLogModal } from './components/AttendanceLogModal';
-import { DEFAULT_GITHUB_REPO, SettingsModal } from './components/SettingsModal';
+import { SettingsModal } from './components/SettingsModal';
+import { cleanupCachedApks, DEFAULT_GITHUB_REPO } from './lib/apkUpdater';
 import { WorkTrackLogo } from './components/WorkTrackLogo';
 
 const THEME_STORAGE_KEY = 'worktrack_theme';
@@ -119,7 +120,11 @@ function WorkTrackApp() {
   });
 
   const [githubRepo, setGithubRepo] = useState<string>(() => {
-    return localStorage.getItem(REPO_STORAGE_KEY) || DEFAULT_GITHUB_REPO;
+    const saved = localStorage.getItem(REPO_STORAGE_KEY);
+    if (!saved || saved === 'worktrack-app/worktrack') {
+      return DEFAULT_GITHUB_REPO;
+    }
+    return saved;
   });
 
   const [authReady, setAuthReady] = useState(false);
@@ -161,6 +166,11 @@ function WorkTrackApp() {
       metaTheme.setAttribute('content', theme === 'dark' ? '#050807' : '#f4f9f6');
     }
   }, [theme]);
+
+  // Clean up any leftover cached update APKs on app startup (Android native)
+  useEffect(() => {
+    cleanupCachedApks();
+  }, []);
 
   // Listen to Firebase Auth state
   useEffect(() => {
