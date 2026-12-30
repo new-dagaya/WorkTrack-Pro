@@ -1,5 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { PluginListenerHandle } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 
 export const APP_VERSION = String(import.meta.env.VITE_APP_VERSION || '1.0.0')
   .trim()
@@ -18,20 +17,29 @@ export interface InstallResult {
   message: string;
 }
 
-export interface CleanupResult {
-  deletedCount: number;
+interface AndroidFileBridgeInterface {
+  downloadAndInstallUpdate(apkUrl: string, fileName: string): void;
+  cleanupCachedApks?(): number;
 }
 
-interface ApkUpdaterPluginInterface {
-  downloadAndInstall(options: { url: string }): Promise<InstallResult>;
-  cleanupApks(): Promise<CleanupResult>;
-  addListener(
-    eventName: 'downloadProgress',
-    listenerFunc: (event: DownloadProgressEvent) => void
-  ): Promise<PluginListenerHandle>;
-}
+type ApkUpdateCustomEventDetail =
+  | {
+      type: 'progress';
+      percent: number;
+      bytesDownloaded: number;
+      totalBytes: number;
+    }
+  | {
+      type: 'result';
+      status: 'installing' | 'permission_required' | 'error';
+      message: string;
+    };
 
-const ApkUpdater = registerPlugin<ApkUpdaterPluginInterface>('ApkUpdater');
+declare global {
+  interface Window {
+    AndroidFileBridge?: AndroidFileBridgeInterface;
+  }
+}
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -56,10 +64,27 @@ export function compareSemver(latest: string, current: string): number {
   return 0;
 }
 
+function resolveFileName(url: string, explicitName?: string): string {
+  if (explicitName && explicitName.trim().toLowerCase().endsWith('.apk')) {
+    return explicitName.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  }
+  try {
+    const parsed = new URL(url);
+    const segment = parsed.pathname.split('/').pop() || '';
+    const clean = segment.replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (clean.toLowerCase().endsWith('.apk') && clean.length > 4) {
+      return clean;
+    }
+  } catch {
+    // Fall back to default APK file name
+  }
+  return 'WorkTrack-update.apk';
+}
+
 export async function cleanupCachedApks(): Promise<void> {
   if (!isNativeAndroid()) return;
   try {
-    await ApkUpdater.cleanupApks();
+    window.AndroidFileBridge?.cleanupCachedApks?.();
   } catch {
     // Native cleanup is best-effort
   }
@@ -67,7 +92,8 @@ export async function cleanupCachedApks(): Promise<void> {
 
 export async function downloadAndInstallApk(
   url: string,
-  onProgress: (event: DownloadProgressEvent) => void
+  onProgress: (event: DownloadProgressEvent) => void,
+  fileName?: string
 ): Promise<InstallResult> {
   if (!isNativeAndroid()) {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -77,14 +103,53 @@ export async function downloadAndInstallApk(
     };
   }
 
-  let handle: PluginListenerHandle | null = null;
-  try {
-    handle = await ApkUpdater.addListener('downloadProgress', onProgress);
-    const result = await ApkUpdater.downloadAndInstall({ url });
-    return result;
-  } finally {
-    if (handle) {
-      await handle.remove().catch(() => {});
-    }
+  const bridge = window.AndroidFileBridge;
+  if (!bridge || typeof bridge.downloadAndInstallUpdate !== 'function') {
+    return {
+      status: 'error',
+      message: 'AndroidFileBridge is unavailable in this app build. Please install the latest APK once.',
+    };
   }
+
+  const resolvedName = resolveFileName(url, fileName);
+
+  return new Promise<InstallResult>((resolve) => {
+    let settled = false;
+
+    const handleEvent = (ev: Event) => {
+      const customEv = ev as CustomEvent<ApkUpdateCustomEventDetail>;
+      const detail = customEv.detail;
+      if (!detail) return;
+
+      if (detail.type === 'progress') {
+        onProgress({
+          percent: detail.percent,
+          bytesDownloaded: detail.bytesDownloaded,
+          totalBytes: detail.totalBytes,
+        });
+      } else if (detail.type === 'result' && !settled) {
+        settled = true;
+        window.removeEventListener('worktrack-apk-update', handleEvent);
+        resolve({
+          status: detail.status,
+          message: detail.message,
+        });
+      }
+    };
+
+    window.addEventListener('worktrack-apk-update', handleEvent);
+
+    try {
+      bridge.downloadAndInstallUpdate(url, resolvedName);
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        window.removeEventListener('worktrack-apk-update', handleEvent);
+        resolve({
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Unable to start APK download.',
+        });
+      }
+    }
+  });
 }

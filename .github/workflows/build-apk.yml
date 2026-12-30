@@ -107,7 +107,7 @@ jobs:
           WORKTRACK_KEYSTORE_B64: ${{ secrets.WORKTRACK_KEYSTORE_B64 }}
         run: node scripts/ensure-keystore.mjs
 
-      - name: Build minified Release APK with Gradle (R8 + ARM64)
+      - name: Build minified Release APK with Gradle (R8 + worktrackFixed signing)
         env:
           WORKTRACK_KEYSTORE_PASS: ${{ secrets.WORKTRACK_KEYSTORE_PASS }}
           WORKTRACK_KEY_ALIAS: ${{ secrets.WORKTRACK_KEY_ALIAS }}
@@ -187,7 +187,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: WorkTrack ${{ steps.version.outputs.tag }}
-          body: Automated minified ARM64 release APK (${{ steps.version.outputs.tag }}) for WorkTrack with quick-log widget and in-app OTA updater.
+          body: Automated minified release APK (${{ steps.version.outputs.tag }}) for WorkTrack with quick-log widget and in-app OTA updater.
           generate_release_notes: true
           make_latest: "true"
           files: dist-apk/${{ steps.version.outputs.apk_name }}

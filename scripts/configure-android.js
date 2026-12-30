@@ -14,7 +14,7 @@ const RES_VALUES_DIR = path.join(RES_DIR, 'values');
 const MANIFEST_PATH = path.join(MAIN_DIR, 'AndroidManifest.xml');
 const FILE_PATHS_XML = path.join(RES_XML_DIR, 'file_paths.xml');
 const MAIN_ACTIVITY_JAVA = path.join(JAVA_PKG_DIR, 'MainActivity.java');
-const UPDATER_PLUGIN_JAVA = path.join(JAVA_PKG_DIR, 'ApkUpdaterPlugin.java');
+const LEGACY_UPDATER_PLUGIN_JAVA = path.join(JAVA_PKG_DIR, 'ApkUpdaterPlugin.java');
 const WIDGET_PROVIDER_JAVA = path.join(JAVA_PKG_DIR, 'WorkTrackQuickWidget.java');
 const WIDGET_ACTIVITY_JAVA = path.join(JAVA_PKG_DIR, 'QuickLogWidgetActivity.java');
 const WIDGET_PLUGIN_JAVA = path.join(JAVA_PKG_DIR, 'WorkTrackWidgetPlugin.java');
@@ -30,307 +30,6 @@ const APP_VERSION_CODE = Math.max(
   parseInt(String(process.env.APP_VERSION_CODE || '1').trim(), 10) || 1
 );
 
-const APK_UPDATER_PLUGIN_SOURCE = `package com.worktrack.proattendance2026;
-
-import android.content.Context;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
-import android.provider.Settings;
-import androidx.core.content.FileProvider;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.BufferedInputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
-@CapacitorPlugin(name = "ApkUpdater")
-public class ApkUpdaterPlugin extends Plugin {
-    private static final String UPDATES_DIR_NAME = "updates";
-    private static final String DEFAULT_APK_NAME = "WorkTrack-update.apk";
-    private static final int MAX_REDIRECTS = 10;
-    private static final int CONNECT_TIMEOUT_MS = 20000;
-    private static final int READ_TIMEOUT_MS = 60000;
-
-    private static volatile boolean awaitingPostInstallCleanup = false;
-    private static volatile long installerLaunchedAtMs = 0L;
-
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-
-    private static String resolveApkFileName(String urlString) {
-        try {
-            String path = Uri.parse(urlString).getLastPathSegment();
-            if (path != null) {
-                String clean = path.replaceAll("[^a-zA-Z0-9._-]", "_");
-                if (clean.toLowerCase().endsWith(".apk") && clean.length() > 4) {
-                    return clean;
-                }
-            }
-        } catch (Exception ignored) {
-            // Fall back to default name
-        }
-        return DEFAULT_APK_NAME;
-    }
-
-    public static int cleanupCachedApks(Context context) {
-        if (context == null) return 0;
-        int deleted = 0;
-        try {
-            File updatesDir = new File(context.getCacheDir(), UPDATES_DIR_NAME);
-            if (!updatesDir.exists() || !updatesDir.isDirectory()) {
-                return 0;
-            }
-            File[] files = updatesDir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    if (file.isFile() && file.getName().toLowerCase().endsWith(".apk")) {
-                        if (file.delete()) {
-                            deleted++;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-            // Cleanup is best-effort
-        }
-        return deleted;
-    }
-
-    public static void cleanupIfReturningFromInstaller(Context context) {
-        if (!awaitingPostInstallCleanup) return;
-        long elapsed = System.currentTimeMillis() - installerLaunchedAtMs;
-        if (elapsed > 1200L) {
-            awaitingPostInstallCleanup = false;
-            installerLaunchedAtMs = 0L;
-            cleanupCachedApks(context);
-        }
-    }
-
-    @PluginMethod
-    public void cleanupApks(PluginCall call) {
-        int deleted = cleanupCachedApks(getContext());
-        JSObject ret = new JSObject();
-        ret.put("deletedCount", deleted);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void downloadAndInstall(PluginCall call) {
-        String downloadUrl = call.getString("url");
-        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-            call.reject("A valid APK download URL is required.");
-            return;
-        }
-        final String cleanUrl = downloadUrl.trim();
-        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
-            call.reject("Download URL must use http or https.");
-            return;
-        }
-
-        Context context = getContext();
-        if (context == null) {
-            call.reject("Android context is unavailable.");
-            return;
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (!context.getPackageManager().canRequestPackageInstalls()) {
-                try {
-                    Intent permIntent = new Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + context.getPackageName())
-                    );
-                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(permIntent);
-                } catch (Exception ex) {
-                    call.reject("Unable to open Install Unknown Apps settings: " + ex.getMessage());
-                    return;
-                }
-
-                JSObject ret = new JSObject();
-                ret.put("status", "permission_required");
-                ret.put(
-                    "message",
-                    "Please enable 'Install unknown apps' for WorkTrack, then return and tap Download & Install Update again."
-                );
-                call.resolve(ret);
-                return;
-            }
-        }
-
-        executor.execute(() -> performDownloadAndInstall(context, cleanUrl, call));
-    }
-
-    private void performDownloadAndInstall(Context context, String initialUrl, PluginCall call) {
-        HttpURLConnection connection = null;
-        InputStream input = null;
-        FileOutputStream output = null;
-        File apkFile = null;
-
-        try {
-            cleanupCachedApks(context);
-
-            File updatesDir = new File(context.getCacheDir(), UPDATES_DIR_NAME);
-            if (!updatesDir.exists() && !updatesDir.mkdirs()) {
-                call.reject("Could not create update cache directory.");
-                return;
-            }
-
-            apkFile = new File(updatesDir, resolveApkFileName(initialUrl));
-
-            String currentUrl = initialUrl;
-            int redirectCount = 0;
-
-            while (true) {
-                if (redirectCount > MAX_REDIRECTS) {
-                    throw new IOException("Too many redirects while downloading APK.");
-                }
-
-                URL url = new URL(currentUrl);
-                connection = (HttpURLConnection) url.openConnection();
-                connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                connection.setReadTimeout(READ_TIMEOUT_MS);
-                connection.setRequestProperty("User-Agent", "WorkTrack-Android-Updater");
-                connection.setRequestProperty("Accept", "application/octet-stream, */*");
-                connection.connect();
-
-                int statusCode = connection.getResponseCode();
-                if (
-                    statusCode == HttpURLConnection.HTTP_MOVED_PERM ||
-                    statusCode == HttpURLConnection.HTTP_MOVED_TEMP ||
-                    statusCode == HttpURLConnection.HTTP_SEE_OTHER ||
-                    statusCode == 307 ||
-                    statusCode == 308
-                ) {
-                    String location = connection.getHeaderField("Location");
-                    connection.disconnect();
-                    if (location == null || location.trim().isEmpty()) {
-                        throw new IOException("Redirect response missing Location header.");
-                    }
-                    URL resolved = new URL(url, location);
-                    currentUrl = resolved.toString();
-                    redirectCount++;
-                    continue;
-                }
-
-                if (statusCode < 200 || statusCode >= 300) {
-                    throw new IOException("Download failed with HTTP " + statusCode);
-                }
-                break;
-            }
-
-            long totalBytes = connection.getContentLengthLong();
-            if (totalBytes <= 0) {
-                String contentLen = connection.getHeaderField("Content-Length");
-                if (contentLen != null) {
-                    try {
-                        totalBytes = Long.parseLong(contentLen.trim());
-                    } catch (NumberFormatException ignored) {
-                        totalBytes = -1;
-                    }
-                }
-            }
-
-            input = new BufferedInputStream(connection.getInputStream());
-            output = new FileOutputStream(apkFile);
-
-            byte[] buffer = new byte[8192];
-            long downloaded = 0;
-            int bytesRead;
-            int lastPercent = -1;
-            long lastNotifyTime = 0L;
-
-            emitProgress(0, 0, Math.max(0, totalBytes));
-
-            while ((bytesRead = input.read(buffer)) != -1) {
-                output.write(buffer, 0, bytesRead);
-                downloaded += bytesRead;
-
-                long now = System.currentTimeMillis();
-                int percent = totalBytes > 0
-                    ? (int) Math.min(100, Math.round((downloaded * 100.0) / totalBytes))
-                    : 0;
-
-                if (percent != lastPercent && (now - lastNotifyTime >= 100L || percent == 100)) {
-                    lastPercent = percent;
-                    lastNotifyTime = now;
-                    emitProgress(percent, downloaded, Math.max(0, totalBytes));
-                }
-            }
-
-            output.flush();
-            output.close();
-            output = null;
-            input.close();
-            input = null;
-            connection.disconnect();
-            connection = null;
-
-            emitProgress(100, downloaded, Math.max(downloaded, totalBytes));
-
-            Uri apkUri = FileProvider.getUriForFile(
-                context,
-                context.getPackageName() + ".fileprovider",
-                apkFile
-            );
-
-            Intent installIntent = new Intent(Intent.ACTION_VIEW);
-            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-
-            awaitingPostInstallCleanup = true;
-            installerLaunchedAtMs = System.currentTimeMillis();
-            context.startActivity(installIntent);
-
-            JSObject ret = new JSObject();
-            ret.put("status", "installing");
-            ret.put("message", "Download complete. Launching Android package installer...");
-            call.resolve(ret);
-        } catch (Exception ex) {
-            if (apkFile != null && apkFile.exists()) {
-                apkFile.delete();
-            }
-            awaitingPostInstallCleanup = false;
-            installerLaunchedAtMs = 0L;
-            call.reject("Update download failed: " + ex.getMessage());
-        } finally {
-            try {
-                if (output != null) output.close();
-            } catch (IOException ignored) {}
-            try {
-                if (input != null) input.close();
-            } catch (IOException ignored) {}
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
-    }
-
-    private void emitProgress(int percent, long bytesDownloaded, long totalBytes) {
-        JSObject data = new JSObject();
-        data.put("percent", percent);
-        data.put("bytesDownloaded", bytesDownloaded);
-        data.put("totalBytes", totalBytes);
-        notifyListeners("downloadProgress", data);
-    }
-
-    @Override
-    protected void handleOnDestroy() {
-        super.handleOnDestroy();
-        executor.shutdownNow();
-    }
-}
-`;
 
 const WORKTRACK_QUICK_WIDGET_SOURCE = `package com.worktrack.proattendance2026;
 
@@ -979,22 +678,349 @@ public class WorkTrackWidgetPlugin extends Plugin {
 
 const MAIN_ACTIVITY_SOURCE = `package com.worktrack.proattendance2026;
 
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    private static final String DEFAULT_APK_NAME = "WorkTrack-update.apk";
+    private static final int MAX_REDIRECTS = 10;
+    private static final int CONNECT_TIMEOUT_MS = 20000;
+    private static final int READ_TIMEOUT_MS = 60000;
+
+    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+    private volatile long lastInstallerLaunchMs = 0L;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        registerPlugin(ApkUpdaterPlugin.class);
         registerPlugin(WorkTrackWidgetPlugin.class);
         super.onCreate(savedInstanceState);
-        ApkUpdaterPlugin.cleanupCachedApks(this);
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().addJavascriptInterface(new AndroidFileBridge(), "AndroidFileBridge");
+        }
+
+        deleteCachedApks(getExternalCacheDir());
+        deleteCachedApks(getCacheDir());
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        ApkUpdaterPlugin.cleanupIfReturningFromInstaller(this);
+        if (lastInstallerLaunchMs == 0L || (System.currentTimeMillis() - lastInstallerLaunchMs) > 1200L) {
+            lastInstallerLaunchMs = 0L;
+            deleteCachedApks(getExternalCacheDir());
+            deleteCachedApks(getCacheDir());
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        downloadExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    private int deleteCachedApks(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) {
+            return 0;
+        }
+        int deleted = 0;
+        try {
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    if (file.isDirectory()) {
+                        deleted += deleteCachedApks(file);
+                    } else if (file.isFile() && file.getName().toLowerCase().endsWith(".apk")) {
+                        if (file.delete()) {
+                            deleted++;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Cleanup is best-effort
+        }
+        return deleted;
+    }
+
+    private void launchApkInstaller(File apkFile) throws Exception {
+        Uri apkUri = FileProvider.getUriForFile(
+            MainActivity.this,
+            getPackageName() + ".fileprovider",
+            apkFile
+        );
+
+        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+
+        lastInstallerLaunchMs = System.currentTimeMillis();
+        startActivity(installIntent);
+    }
+
+    private static String sanitizeApkFileName(String fileName, String apkUrl) {
+        String candidate = fileName;
+        if (candidate == null || candidate.trim().isEmpty()) {
+            try {
+                candidate = Uri.parse(apkUrl).getLastPathSegment();
+            } catch (Exception ignored) {
+                candidate = null;
+            }
+        }
+        if (candidate != null) {
+            String base = new File(candidate).getName();
+            String clean = base.replaceAll("[^a-zA-Z0-9._-]", "_");
+            if (clean.toLowerCase().endsWith(".apk") && clean.length() > 4) {
+                return clean;
+            }
+        }
+        return DEFAULT_APK_NAME;
+    }
+
+    private void dispatchUpdateEvent(final JSONObject payload) {
+        final String js = "window.dispatchEvent(new CustomEvent('worktrack-apk-update', { detail: "
+            + payload.toString() + " }));";
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    WebView webView = this.bridge.getWebView();
+                    webView.evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {
+                // WebView may already be detached
+            }
+        });
+    }
+
+    private void emitProgress(int percent, long bytesDownloaded, long totalBytes) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "progress");
+            obj.put("percent", percent);
+            obj.put("bytesDownloaded", bytesDownloaded);
+            obj.put("totalBytes", totalBytes);
+            dispatchUpdateEvent(obj);
+        } catch (Exception ignored) {}
+    }
+
+    private void emitResult(String status, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "result");
+            obj.put("status", status);
+            obj.put("message", message);
+            dispatchUpdateEvent(obj);
+        } catch (Exception ignored) {}
+    }
+
+    public class AndroidFileBridge {
+        @JavascriptInterface
+        public int cleanupCachedApks() {
+            int deleted = 0;
+            deleted += deleteCachedApks(getExternalCacheDir());
+            deleted += deleteCachedApks(getCacheDir());
+            return deleted;
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallUpdate(final String apkUrl, final String fileName) {
+            if (apkUrl == null || apkUrl.trim().isEmpty()) {
+                emitResult("error", "A valid APK download URL is required.");
+                return;
+            }
+            final String cleanUrl = apkUrl.trim();
+            if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+                emitResult("error", "Download URL must use http or https.");
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                    try {
+                        Intent permIntent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                        );
+                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(permIntent);
+                        emitResult(
+                            "permission_required",
+                            "Please enable 'Install unknown apps' for WorkTrack, then return and tap Download & Install Update again."
+                        );
+                    } catch (Exception ex) {
+                        emitResult("error", "Unable to open Install Unknown Apps settings: " + ex.getMessage());
+                    }
+                    return;
+                }
+            }
+
+            downloadExecutor.execute(() -> performDownload(cleanUrl, fileName));
+        }
+
+        private void performDownload(String initialUrl, String fileName) {
+            HttpURLConnection connection = null;
+            InputStream input = null;
+            FileOutputStream output = null;
+            File apkFile = null;
+
+            try {
+                deleteCachedApks(getExternalCacheDir());
+                deleteCachedApks(getCacheDir());
+
+                File targetDir = getExternalCacheDir();
+                if (targetDir == null) {
+                    targetDir = getCacheDir();
+                }
+                if (targetDir == null || (!targetDir.exists() && !targetDir.mkdirs())) {
+                    emitResult("error", "Could not access cache directory for APK update.");
+                    return;
+                }
+
+                String safeName = sanitizeApkFileName(fileName, initialUrl);
+                apkFile = new File(targetDir, safeName);
+                if (apkFile.exists()) {
+                    apkFile.delete();
+                }
+
+                String currentUrl = initialUrl;
+                int redirectCount = 0;
+
+                while (true) {
+                    if (redirectCount > MAX_REDIRECTS) {
+                        throw new IOException("Too many redirects while downloading APK.");
+                    }
+
+                    URL url = new URL(currentUrl);
+                    connection = (HttpURLConnection) url.openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    connection.setReadTimeout(READ_TIMEOUT_MS);
+                    connection.setRequestProperty("User-Agent", "WorkTrack-Android-Updater");
+                    connection.setRequestProperty("Accept", "application/octet-stream, */*");
+                    connection.connect();
+
+                    int statusCode = connection.getResponseCode();
+                    if (
+                        statusCode == HttpURLConnection.HTTP_MOVED_PERM ||
+                        statusCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+                        statusCode == HttpURLConnection.HTTP_SEE_OTHER ||
+                        statusCode == 307 ||
+                        statusCode == 308
+                    ) {
+                        String location = connection.getHeaderField("Location");
+                        connection.disconnect();
+                        if (location == null || location.trim().isEmpty()) {
+                            throw new IOException("Redirect response missing Location header.");
+                        }
+                        URL resolved = new URL(url, location);
+                        currentUrl = resolved.toString();
+                        redirectCount++;
+                        continue;
+                    }
+
+                    if (statusCode < 200 || statusCode >= 300) {
+                        throw new IOException("Download failed with HTTP " + statusCode);
+                    }
+                    break;
+                }
+
+                long totalBytes = connection.getContentLengthLong();
+                if (totalBytes <= 0) {
+                    String contentLen = connection.getHeaderField("Content-Length");
+                    if (contentLen != null) {
+                        try {
+                            totalBytes = Long.parseLong(contentLen.trim());
+                        } catch (NumberFormatException ignored) {
+                            totalBytes = -1;
+                        }
+                    }
+                }
+
+                input = new BufferedInputStream(connection.getInputStream());
+                output = new FileOutputStream(apkFile);
+
+                byte[] buffer = new byte[8192];
+                long downloaded = 0;
+                int bytesRead;
+                int lastPercent = -1;
+                long lastNotifyTime = 0L;
+
+                emitProgress(0, 0, Math.max(0, totalBytes));
+
+                while ((bytesRead = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, bytesRead);
+                    downloaded += bytesRead;
+
+                    long now = System.currentTimeMillis();
+                    int percent = totalBytes > 0
+                        ? (int) Math.min(100, Math.round((downloaded * 100.0) / totalBytes))
+                        : 0;
+
+                    if (percent != lastPercent && (now - lastNotifyTime >= 100L || percent == 100)) {
+                        lastPercent = percent;
+                        lastNotifyTime = now;
+                        emitProgress(percent, downloaded, Math.max(0, totalBytes));
+                    }
+                }
+
+                output.flush();
+                output.close();
+                output = null;
+                input.close();
+                input = null;
+                connection.disconnect();
+                connection = null;
+
+                emitProgress(100, downloaded, Math.max(downloaded, totalBytes));
+
+                final File readyApk = apkFile;
+                runOnUiThread(() -> {
+                    try {
+                        launchApkInstaller(readyApk);
+                        emitResult("installing", "Download complete. Launching Android package installer...");
+                    } catch (Exception ex) {
+                        lastInstallerLaunchMs = 0L;
+                        if (readyApk.exists()) {
+                            readyApk.delete();
+                        }
+                        emitResult("error", "Unable to launch package installer: " + ex.getMessage());
+                    }
+                });
+            } catch (Exception ex) {
+                if (apkFile != null && apkFile.exists()) {
+                    apkFile.delete();
+                }
+                lastInstallerLaunchMs = 0L;
+                emitResult("error", "Update download failed: " + ex.getMessage());
+            } finally {
+                try {
+                    if (output != null) output.close();
+                } catch (IOException ignored) {}
+                try {
+                    if (input != null) input.close();
+                } catch (IOException ignored) {}
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
     }
 }
 `;
@@ -1120,26 +1146,17 @@ const PROGUARD_RULES_CONTENT = `# WorkTrack ProGuard / R8 Keep Rules
 
 function ensureFilePathsXml() {
   fs.mkdirSync(RES_XML_DIR, { recursive: true });
-  const cacheEntry = '    <cache-path name="apk_updates" path="updates/" />';
-
-  if (fs.existsSync(FILE_PATHS_XML)) {
-    let xml = fs.readFileSync(FILE_PATHS_XML, 'utf8');
-    if (!xml.includes('path="updates/"')) {
-      xml = xml.replace('</paths>', `${cacheEntry}\n</paths>`);
-      fs.writeFileSync(FILE_PATHS_XML, xml, 'utf8');
-      console.log('Updated res/xml/file_paths.xml with cache-path updates/');
-    }
-  } else {
-    const content = `<?xml version="1.0" encoding="utf-8"?>
+  const content = `<?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
-${cacheEntry}
+    <cache-path name="apk_cache" path="." />
+    <external-cache-path name="external_apk_cache" path="." />
+    <external-path name="external_files" path="." />
 </paths>
 `;
-    fs.writeFileSync(FILE_PATHS_XML, content, 'utf8');
-    console.log('Created res/xml/file_paths.xml with cache-path updates/');
-  }
+  fs.writeFileSync(FILE_PATHS_XML, content, 'utf8');
+  console.log(
+    'Wrote res/xml/file_paths.xml (apk_cache, external_apk_cache, external_files)'
+  );
 }
 
 function setApplicationAttribute(manifest, attrName, attrValue) {
@@ -1293,70 +1310,85 @@ function updateBuildGradle() {
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${APP_VERSION_CODE}`);
   gradle = gradle.replace(/versionName\s+["'][^"']*["']/, `versionName "${APP_VERSION}"`);
 
-  // 2. Restrict native libraries to arm64-v8a inside defaultConfig
-  if (!gradle.includes("abiFilters 'arm64-v8a'") && !gradle.includes('abiFilters "arm64-v8a"')) {
-    const dcMatch = /defaultConfig\s*\{/.exec(gradle);
-    if (dcMatch) {
-      const insertPos = dcMatch.index + dcMatch[0].length;
-      gradle =
-        gradle.slice(0, insertPos) +
-        `\n        ndk {\n            abiFilters 'arm64-v8a'\n        }` +
-        gradle.slice(insertPos);
+  // 2. Remove any abiFilters restrictions so standard Capacitor packaging is preserved
+  gradle = gradle.replace(/\s*ndk\s*\{[^{}]*abiFilters[^{}]*\}\s*/g, '\n');
+  gradle = gradle.replace(/^\s*abiFilters\b.*$/gm, '');
+
+  // 3. Configure sourceSets.main.assets.srcDirs = ['src/main/assets']
+  const ssMatch = /sourceSets\s*\{/.exec(gradle);
+  const sourceSetsBlock = `sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }`;
+  if (ssMatch) {
+    const ssOpen = ssMatch.index + ssMatch[0].length - 1;
+    const ssClose = findMatchingBrace(gradle, ssOpen);
+    if (ssClose !== -1) {
+      gradle = gradle.slice(0, ssMatch.index) + sourceSetsBlock + gradle.slice(ssClose + 1);
+    }
+  } else {
+    const anchorIdx = gradle.search(/(?:signingConfigs|buildTypes)\s*\{/);
+    if (anchorIdx !== -1) {
+      gradle = gradle.slice(0, anchorIdx) + `${sourceSetsBlock}\n\n    ` + gradle.slice(anchorIdx);
     }
   }
 
-  // 3. Inject signingConfigs.release immediately before buildTypes
-  if (!gradle.includes('signingConfigs {') && !gradle.includes('signingConfigs{')) {
-    const signingBlock = `signingConfigs {
-        release {
-            storeFile file(System.getenv('WORKTRACK_KEYSTORE_PATH') ?: 'worktrack-signing.keystore')
+  // 4. Configure signingConfigs.worktrackFixed (replace any existing signingConfigs block)
+  const signingBlock = `signingConfigs {
+        worktrackFixed {
+            storeFile file("worktrack-signing.keystore")
+            storeType "PKCS12"
             storePassword System.getenv('WORKTRACK_KEYSTORE_PASS') ?: 'worktrack2026'
             keyAlias System.getenv('WORKTRACK_KEY_ALIAS') ?: 'worktrack'
             keyPassword System.getenv('WORKTRACK_KEY_PASS') ?: 'worktrack2026'
+            enableV1Signing true
+            enableV2Signing true
         }
+    }`;
+  const scMatch = /signingConfigs\s*\{/.exec(gradle);
+  if (scMatch) {
+    const scOpen = scMatch.index + scMatch[0].length - 1;
+    const scClose = findMatchingBrace(gradle, scOpen);
+    if (scClose !== -1) {
+      gradle = gradle.slice(0, scMatch.index) + signingBlock + gradle.slice(scClose + 1);
     }
-    `;
+  } else {
     const btIndex = gradle.search(/buildTypes\s*\{/);
     if (btIndex !== -1) {
-      gradle = gradle.slice(0, btIndex) + signingBlock + gradle.slice(btIndex);
+      gradle = gradle.slice(0, btIndex) + `${signingBlock}\n\n    ` + gradle.slice(btIndex);
     }
   }
 
-  // 4. Configure release buildType with signingConfig, R8 minifyEnabled, shrinkResources & proguard
+  // 5. Apply signingConfigs.worktrackFixed, minifyEnabled true, and shrinkResources true to both debug and release
   const btMatch = /buildTypes\s*\{/.exec(gradle);
   if (btMatch) {
     const openIdx = btMatch.index + btMatch[0].length - 1;
     const closeIdx = findMatchingBrace(gradle, openIdx);
     if (closeIdx !== -1) {
-      let btBody = gradle.slice(openIdx + 1, closeIdx);
-      const releaseBlock = `
+      const btContent = `
+        debug {
+            signingConfig signingConfigs.worktrackFixed
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
         release {
-            signingConfig signingConfigs.release
+            signingConfig signingConfigs.worktrackFixed
             minifyEnabled true
             shrinkResources true
             debuggable false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }`;
-
-      const relMatch = /release\s*\{/.exec(btBody);
-      if (relMatch) {
-        const relOpen = relMatch.index + relMatch[0].length - 1;
-        const relClose = findMatchingBrace(btBody, relOpen);
-        if (relClose !== -1) {
-          btBody = btBody.slice(0, relMatch.index) + releaseBlock.trim() + btBody.slice(relClose + 1);
         }
-      } else {
-        btBody = `${releaseBlock}\n${btBody}`;
-      }
-
-      gradle = gradle.slice(0, openIdx + 1) + btBody + gradle.slice(closeIdx);
+    `;
+      gradle = gradle.slice(0, openIdx + 1) + btContent + gradle.slice(closeIdx);
     }
   }
 
   fs.writeFileSync(BUILD_GRADLE, gradle, 'utf8');
   fs.writeFileSync(PROGUARD_RULES, PROGUARD_RULES_CONTENT, 'utf8');
   console.log(
-    `Configured build.gradle (v${APP_VERSION} / code ${APP_VERSION_CODE}, arm64-v8a, R8 shrink, release signing) and proguard-rules.pro`
+    `Configured build.gradle (v${APP_VERSION} / code ${APP_VERSION_CODE}, worktrackFixed signing on debug+release, R8 shrink, no abiFilters, assets srcDirs) and proguard-rules.pro`
   );
 }
 
@@ -1366,7 +1398,7 @@ function main() {
     return;
   }
 
-  console.log('Configuring WorkTrack Android project (widget, OTA updater, signing & R8)...');
+  console.log('Configuring WorkTrack Android project (widget, AndroidFileBridge OTA updater, worktrackFixed signing & R8)...');
 
   fs.mkdirSync(JAVA_PKG_DIR, { recursive: true });
   fs.mkdirSync(RES_XML_DIR, { recursive: true });
@@ -1374,8 +1406,13 @@ function main() {
   fs.mkdirSync(RES_DRAWABLE_DIR, { recursive: true });
   fs.mkdirSync(RES_VALUES_DIR, { recursive: true });
 
+  // Remove legacy Capacitor ApkUpdaterPlugin if left over from an earlier build
+  if (fs.existsSync(LEGACY_UPDATER_PLUGIN_JAVA)) {
+    fs.unlinkSync(LEGACY_UPDATER_PLUGIN_JAVA);
+    console.log('Removed legacy ApkUpdaterPlugin.java');
+  }
+
   // Java sources
-  fs.writeFileSync(UPDATER_PLUGIN_JAVA, APK_UPDATER_PLUGIN_SOURCE, 'utf8');
   fs.writeFileSync(WIDGET_PROVIDER_JAVA, WORKTRACK_QUICK_WIDGET_SOURCE, 'utf8');
   fs.writeFileSync(WIDGET_ACTIVITY_JAVA, QUICK_LOG_WIDGET_ACTIVITY_SOURCE, 'utf8');
   fs.writeFileSync(WIDGET_PLUGIN_JAVA, WORKTRACK_WIDGET_PLUGIN_SOURCE, 'utf8');
