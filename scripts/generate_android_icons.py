@@ -32,12 +32,27 @@ BG_COLORS_XML = f"""<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+def extract_clean_monogram(src: Image.Image) -> Image.Image:
+    """Convert pure #050807 background pixels to transparent, keeping only the crisp #00ff88 emblem."""
+    rgba = src.convert("RGBA")
+    pixels = rgba.load()
+    w, h = rgba.size
+    for y in range(h):
+        for x in range(w):
+            _, g, _, a = pixels[x, y]
+            # Background is (5, 8, 7); monogram is (0, 255, 136)
+            alpha = max(0.0, min(1.0, (g - 8.0) / (255.0 - 8.0))) * (a / 255.0)
+            if alpha <= 0.01:
+                pixels[x, y] = (0, 0, 0, 0)
+            else:
+                pixels[x, y] = (0, 255, 136, int(round(alpha * 255)))
+    return rgba
+
+
 def make_square_icon(src: Image.Image, size: int) -> Image.Image:
     canvas = Image.new("RGBA", (size, size), BG_COLOR)
-    inner = max(1, int(round(size * 0.90)))
-    resized = src.resize((inner, inner), Image.Resampling.LANCZOS)
-    offset = ((size - inner) // 2, (size - inner) // 2)
-    canvas.alpha_composite(resized, offset)
+    resized = src.resize((size, size), Image.Resampling.LANCZOS)
+    canvas.alpha_composite(resized, (0, 0))
     return canvas
 
 
@@ -52,10 +67,11 @@ def make_round_icon(src: Image.Image, size: int) -> Image.Image:
 
 
 def make_adaptive_foreground(src: Image.Image, size: int) -> Image.Image:
-    # Adaptive icon safe zone: scale emblem to 60% centered on transparent canvas
+    # Adaptive icon safe zone: scale transparent #00ff88 monogram to 60% centered over #050807 background
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    emblem = extract_clean_monogram(src)
     inner = max(1, int(round(size * FOREGROUND_SCALE)))
-    resized = src.resize((inner, inner), Image.Resampling.LANCZOS)
+    resized = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
     offset = ((size - inner) // 2, (size - inner) // 2)
     canvas.alpha_composite(resized, offset)
     return canvas

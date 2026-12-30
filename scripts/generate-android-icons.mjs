@@ -118,7 +118,7 @@ function distArc(px, py, r, startDeg, endDeg) {
 function renderIconRgba(size, mode) {
   const rgba = Buffer.alloc(size * size * 4);
   const aa = 1.6 / size; // normalized anti-aliasing width in [-1, 1] space
-  const emblemScale = mode === 'foreground' ? 0.60 : 0.88;
+  const emblemScale = mode === 'foreground' ? 0.60 : 0.78;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -126,47 +126,12 @@ function renderIconRgba(size, mode) {
       const nx = ((x + 0.5) / size) * 2 - 1;
       const ny = ((y + 0.5) / size) * 2 - 1;
 
-      let bgAlpha = 0;
-      let r = 5;
-      let g = 8;
-      let b = 7;
-
-      if (mode === 'square') {
-        const boxSd = sdRoundedBox(nx, ny, 0.94, 0.94, 0.36);
-        bgAlpha = 1 - smoothstep(-aa, aa, boxSd);
-
-        // Subtle emerald radial glow inside background
-        const rad = Math.hypot(nx, ny + 0.08);
-        const glow = Math.max(0, 1 - rad / 1.1) * 0.14;
-        r = 5;
-        g = 8 + glow * 210;
-        b = 7 + glow * 115;
-
-        // Glowing #00ff88 border ring
-        const borderDist = Math.abs(boxSd + 0.025);
-        const borderAlpha = 1 - smoothstep(0.014 - aa, 0.014 + aa, borderDist);
-        const borderGlow = Math.exp(-borderDist * 28) * 0.35;
-        const mixB = Math.min(1, borderAlpha + borderGlow);
-        r = r * (1 - mixB) + 0 * mixB;
-        g = g * (1 - mixB) + 255 * mixB;
-        b = b * (1 - mixB) + 136 * mixB;
-      } else if (mode === 'round') {
-        const circSd = Math.hypot(nx, ny) - 0.95;
+      let bgAlpha = 1;
+      if (mode === 'round') {
+        const circSd = Math.hypot(nx, ny) - 0.99;
         bgAlpha = 1 - smoothstep(-aa, aa, circSd);
-
-        const rad = Math.hypot(nx, ny + 0.08);
-        const glow = Math.max(0, 1 - rad / 1.1) * 0.14;
-        r = 5;
-        g = 8 + glow * 210;
-        b = 7 + glow * 115;
-
-        const borderDist = Math.abs(circSd + 0.025);
-        const borderAlpha = 1 - smoothstep(0.014 - aa, 0.014 + aa, borderDist);
-        const borderGlow = Math.exp(-borderDist * 28) * 0.35;
-        const mixB = Math.min(1, borderAlpha + borderGlow);
-        r = r * (1 - mixB) + 0 * mixB;
-        g = g * (1 - mixB) + 255 * mixB;
-        b = b * (1 - mixB) + 136 * mixB;
+      } else if (mode === 'foreground') {
+        bgAlpha = 0;
       }
 
       // Emblem coordinates scaled to [-1, 1]
@@ -174,66 +139,42 @@ function renderIconRgba(size, mode) {
       const ey = ny / emblemScale;
       const eaa = aa / emblemScale;
 
-      // Clock arc framing the WT monogram (from 208 deg to 35 deg clockwise)
-      const arcDist = distArc(ex, ey, 0.68, 205, 38);
-      const arcAlpha = (1 - smoothstep(0.032 - eaa, 0.032 + eaa, arcDist)) * 0.45;
-
-      // Bold "W" monogram in Neon Green #00ff88
-      const dW1 = distSegment(ex, ey, -0.58, -0.26, -0.42, 0.28);
-      const dW2 = distSegment(ex, ey, -0.42, 0.28, -0.24, -0.11);
-      const dW3 = distSegment(ex, ey, -0.24, -0.11, -0.06, 0.28);
-      const dW4 = distSegment(ex, ey, -0.06, 0.28, 0.10, -0.26);
+      // Bold "W" monogram in Neon Green #00ff88 (clean separation from T)
+      const dW1 = distSegment(ex, ey, -0.68, -0.32, -0.52, 0.20);
+      const dW2 = distSegment(ex, ey, -0.52, 0.20, -0.34, -0.14);
+      const dW3 = distSegment(ex, ey, -0.34, -0.14, -0.16, 0.20);
+      const dW4 = distSegment(ex, ey, -0.16, 0.20, 0.00, -0.32);
       const wDist = Math.min(dW1, dW2, dW3, dW4);
-      const wAlpha = 1 - smoothstep(0.062 - eaa, 0.062 + eaa, wDist);
-      const wGlow = Math.exp(-wDist * 16) * 0.22;
+      const wAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, wDist);
 
-      // Bold "T" monogram in crisp White #ffffff
-      const dT1 = distSegment(ex, ey, 0.20, -0.26, 0.60, -0.26);
-      const dT2 = distSegment(ex, ey, 0.40, -0.26, 0.40, 0.28);
+      // Bold "T" monogram in Neon Green #00ff88
+      const dT1 = distSegment(ex, ey, 0.24, -0.32, 0.68, -0.32);
+      const dT2 = distSegment(ex, ey, 0.46, -0.32, 0.46, 0.20);
       const tDist = Math.min(dT1, dT2);
-      const tAlpha = 1 - smoothstep(0.062 - eaa, 0.062 + eaa, tDist);
+      const tAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, tDist);
 
-      // Clock-checkmark pulse tick below WT in #00ff88
-      const dC1 = distSegment(ex, ey, -0.15, 0.52, -0.01, 0.65);
-      const dC2 = distSegment(ex, ey, -0.01, 0.65, 0.28, 0.38);
+      // Clean checkmark accent below "WT" in Neon Green #00ff88
+      const dC1 = distSegment(ex, ey, -0.20, 0.48, -0.02, 0.65);
+      const dC2 = distSegment(ex, ey, -0.02, 0.65, 0.26, 0.36);
       const cDist = Math.min(dC1, dC2);
-      const cAlpha = 1 - smoothstep(0.048 - eaa, 0.048 + eaa, cDist);
+      const cAlpha = 1 - smoothstep(0.062 - eaa, 0.062 + eaa, cDist);
 
-      const greenStroke = Math.max(wAlpha, cAlpha, arcAlpha);
+      const fgAlpha = Math.max(wAlpha, tAlpha, cAlpha);
 
-      let outR = r;
-      let outG = g;
-      let outB = b;
+      let outR = 5;
+      let outG = 8;
+      let outB = 7;
       let outA = bgAlpha;
 
       if (mode === 'foreground') {
-        // Transparent background, crisp emblem layers
-        const fgGreen = Math.max(wAlpha, cAlpha, arcAlpha);
-        const fgAlpha = Math.max(fgGreen, tAlpha);
-        if (fgAlpha > 0) {
-          const tRatio = tAlpha / Math.max(fgAlpha, 1e-5);
-          outR = 255 * tRatio;
-          outG = 255;
-          outB = 136 * (1 - tRatio) + 255 * tRatio;
-          outA = fgAlpha;
-        }
-      } else {
-        // Composite soft neon green bloom over dark background
-        outG = Math.min(255, outG + wGlow * 255);
-        outB = Math.min(255, outB + wGlow * 136);
-
-        // Composite green emblem strokes
-        if (greenStroke > 0) {
-          outR = outR * (1 - greenStroke) + 0 * greenStroke;
-          outG = outG * (1 - greenStroke) + 255 * greenStroke;
-          outB = outB * (1 - greenStroke) + 136 * greenStroke;
-        }
-        // Composite white "T" stroke
-        if (tAlpha > 0) {
-          outR = outR * (1 - tAlpha) + 255 * tAlpha;
-          outG = outG * (1 - tAlpha) + 255 * tAlpha;
-          outB = outB * (1 - tAlpha) + 255 * tAlpha;
-        }
+        outR = 0;
+        outG = 255;
+        outB = 136;
+        outA = fgAlpha;
+      } else if (fgAlpha > 0) {
+        outR = outR * (1 - fgAlpha) + 0 * fgAlpha;
+        outG = outG * (1 - fgAlpha) + 255 * fgAlpha;
+        outB = outB * (1 - fgAlpha) + 136 * fgAlpha;
       }
 
       const idx = (y * size + x) * 4;

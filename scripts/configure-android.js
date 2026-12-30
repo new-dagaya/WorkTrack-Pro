@@ -390,11 +390,11 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
         if (status == null || status.trim().isEmpty()) return "TAP";
         String s = status.trim();
         if ("Present".equalsIgnoreCase(s)) return isLate ? "LATE" : "IN";
-        if ("Full Day Leave".equalsIgnoreCase(s) || "Leave".equalsIgnoreCase(s)) return "OFF";
-        if ("Holiday".equalsIgnoreCase(s)) return "HOL";
+        if ("Full Day Leave".equalsIgnoreCase(s) || "Leave".equalsIgnoreCase(s)) return "LEAVE";
+        if ("Holiday".equalsIgnoreCase(s)) return "HOLIDAY";
         if (s.toLowerCase(Locale.US).contains("half")) return "HALF";
-        if (s.toLowerCase(Locale.US).contains("short")) return "SHRT";
-        return "LOG";
+        if (s.toLowerCase(Locale.US).contains("short")) return "SHORT";
+        return "TAP";
     }
 
     public static void updateAllWidgets(Context context) {
@@ -855,11 +855,11 @@ public class MainActivity extends BridgeActivity {
 const WIDGET_BG_XML = `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#E6050807" />
-    <corners android:radius="18dp" />
+    <solid android:color="#EB050807" />
+    <corners android:radius="14dp" />
     <stroke
-        android:width="1.2dp"
-        android:color="#5500FF88" />
+        android:width="1dp"
+        android:color="#4400FF88" />
 </shape>
 `;
 
@@ -868,8 +868,8 @@ const WIDGET_STATUS_DOT_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:shape="oval">
     <solid android:color="#64748B" />
     <size
-        android:width="12dp"
-        android:height="12dp" />
+        android:width="10dp"
+        android:height="10dp" />
 </shape>
 `;
 
@@ -881,25 +881,17 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:background="@drawable/widget_bg"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="8dp">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:letterSpacing="0.08"
-        android:text="WT"
-        android:textColor="#99FFFFFF"
-        android:textSize="9sp"
-        android:textStyle="bold" />
+    android:padding="4dp">
 
     <TextView
         android:id="@+id/widget_date_text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
+        android:includeFontPadding="false"
+        android:maxLines="1"
         android:text="DEC 30"
         android:textColor="#FFFFFF"
-        android:textSize="12sp"
+        android:textSize="11sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -911,8 +903,8 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
 
         <ImageView
             android:id="@+id/widget_status_dot"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
+            android:layout_width="7dp"
+            android:layout_height="7dp"
             android:contentDescription="Attendance status indicator"
             android:src="@drawable/widget_status_dot" />
 
@@ -920,10 +912,12 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
             android:id="@+id/widget_status_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="3dp"
+            android:includeFontPadding="false"
+            android:maxLines="1"
             android:text="TAP"
             android:textColor="#64748B"
-            android:textSize="9sp"
+            android:textSize="8sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
@@ -932,8 +926,8 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
 const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_worktrack_quick"
-    android:minWidth="72dp"
-    android:minHeight="72dp"
+    android:minWidth="40dp"
+    android:minHeight="40dp"
     android:previewLayout="@layout/widget_worktrack_quick"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="1"
