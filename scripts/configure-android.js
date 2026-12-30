@@ -4,7 +4,8 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const ANDROID_APP_DIR = path.join(ROOT, 'android', 'app');
 const MAIN_DIR = path.join(ANDROID_APP_DIR, 'src', 'main');
-const JAVA_PKG_DIR = path.join(MAIN_DIR, 'java', 'com', 'worktrack', 'app');
+const APP_ID = 'com.worktrack.proattendance2026';
+const JAVA_PKG_DIR = path.join(MAIN_DIR, 'java', 'com', 'worktrack', 'proattendance2026');
 const RES_DIR = path.join(MAIN_DIR, 'res');
 const RES_XML_DIR = path.join(RES_DIR, 'xml');
 const RES_LAYOUT_DIR = path.join(RES_DIR, 'layout');
@@ -29,7 +30,7 @@ const APP_VERSION_CODE = Math.max(
   parseInt(String(process.env.APP_VERSION_CODE || '1').trim(), 10) || 1
 );
 
-const APK_UPDATER_PLUGIN_SOURCE = `package com.worktrack.app;
+const APK_UPDATER_PLUGIN_SOURCE = `package com.worktrack.proattendance2026;
 
 import android.content.Context;
 import android.content.Intent;
@@ -331,7 +332,7 @@ public class ApkUpdaterPlugin extends Plugin {
 }
 `;
 
-const WORKTRACK_QUICK_WIDGET_SOURCE = `package com.worktrack.app;
+const WORKTRACK_QUICK_WIDGET_SOURCE = `package com.worktrack.proattendance2026;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -459,14 +460,16 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
 }
 `;
 
-const QUICK_LOG_WIDGET_ACTIVITY_SOURCE = `package com.worktrack.app;
+const QUICK_LOG_WIDGET_ACTIVITY_SOURCE = `package com.worktrack.proattendance2026;
 
 import android.app.Activity;
+import android.app.TimePickerDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -489,8 +492,14 @@ public class QuickLogWidgetActivity extends Activity {
     private boolean currentIsLate = false;
     private String currentInTime = "";
     private String currentOutTime = "";
+    private String selectedInTime = "";
+    private String selectedOutTime = "";
     private String shiftInTime = "08:30";
     private String shiftOutTime = "17:00";
+
+    private TextView summaryView;
+    private TextView inTimeValueView;
+    private TextView outTimeValueView;
 
     private int dp(int value) {
         return Math.round(TypedValue.applyDimension(
@@ -511,6 +520,28 @@ public class QuickLogWidgetActivity extends Activity {
         }
     }
 
+    private static int[] parseHourMinute(String hhmm, String fallback) {
+        String target = (hhmm != null && hhmm.contains(":")) ? hhmm : fallback;
+        int mins = parseMinutes(target);
+        if (mins < 0) mins = 8 * 60 + 30;
+        return new int[] { mins / 60, mins % 60 };
+    }
+
+    private static String formatHHMM(int hour, int minute) {
+        return String.format(Locale.US, "%02d:%02d", hour, minute);
+    }
+
+    private static String formatDisplayTime(String hhmm) {
+        int mins = parseMinutes(hhmm);
+        if (mins < 0) return "--:--";
+        int h = mins / 60;
+        int m = mins % 60;
+        String suffix = h >= 12 ? "PM" : "AM";
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        return String.format(Locale.US, "%02d:%02d %s", h12, m, suffix);
+    }
+
     private boolean computeIsLate(String status, String inTime) {
         if (!"Present".equalsIgnoreCase(status)) return false;
         int inMins = parseMinutes(inTime);
@@ -520,6 +551,106 @@ public class QuickLogWidgetActivity extends Activity {
 
     private String getNowTime() {
         return new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+    }
+
+    private void refreshSummaryBanner() {
+        if (summaryView == null) return;
+        boolean previewLate = currentStatus.isEmpty()
+            ? computeIsLate("Present", selectedInTime)
+            : computeIsLate(currentStatus, selectedInTime);
+        int statusColor = currentStatus.isEmpty()
+            ? (previewLate ? Color.parseColor("#06B6D4") : Color.parseColor("#94A3B8"))
+            : WorkTrackQuickWidget.getStatusColor(currentStatus, previewLate);
+
+        String statusText;
+        if (currentStatus == null || currentStatus.isEmpty()) {
+            statusText = previewLate
+                ? "Not logged yet  •  In time is after " + formatDisplayTime(shiftInTime) + " (Late)"
+                : "Not logged yet today  •  Shift starts " + formatDisplayTime(shiftInTime);
+        } else {
+            statusText = currentStatus + (previewLate ? " (Late)" : "")
+                + "  •  " + formatDisplayTime(selectedInTime)
+                + " → " + formatDisplayTime(selectedOutTime);
+        }
+        summaryView.setText(statusText);
+        summaryView.setTextColor(statusColor);
+
+        GradientDrawable summaryBg = new GradientDrawable();
+        summaryBg.setColor(Color.parseColor("#18FFFFFF"));
+        summaryBg.setCornerRadius(dp(10));
+        summaryBg.setStroke(dp(1), statusColor & 0x55FFFFFF);
+        summaryView.setBackground(summaryBg);
+    }
+
+    private void openTimePicker(boolean isInTime) {
+        String initial = isInTime ? selectedInTime : selectedOutTime;
+        String now = getNowTime();
+        int[] hm = parseHourMinute(initial, now);
+        boolean is24Hour = DateFormat.is24HourFormat(this);
+
+        TimePickerDialog dialog = new TimePickerDialog(
+            this,
+            android.R.style.Theme_DeviceDefault_Dialog_Alert,
+            (view, hourOfDay, minute) -> {
+                String chosen = formatHHMM(hourOfDay, minute);
+                if (isInTime) {
+                    selectedInTime = chosen;
+                    if (inTimeValueView != null) {
+                        inTimeValueView.setText(formatDisplayTime(chosen));
+                    }
+                } else {
+                    selectedOutTime = chosen;
+                    if (outTimeValueView != null) {
+                        outTimeValueView.setText(formatDisplayTime(chosen));
+                    }
+                }
+                refreshSummaryBanner();
+            },
+            hm[0],
+            hm[1],
+            is24Hour
+        );
+        dialog.setTitle(isInTime ? "Select In-Time" : "Select Out-Time");
+        dialog.show();
+    }
+
+    private LinearLayout buildTimePill(String caption, String hhmm, boolean isInTime) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setPadding(dp(12), dp(8), dp(12), dp(8));
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setOnClickListener(v -> openTimePicker(isInTime));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#1400FF88"));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.parseColor(isInTime ? "#5500FF88" : "#5506B6D4"));
+        pill.setBackground(bg);
+
+        TextView label = new TextView(this);
+        label.setText(caption);
+        label.setTextColor(Color.parseColor("#94A3B8"));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.addView(label);
+
+        TextView value = new TextView(this);
+        value.setText(formatDisplayTime(hhmm));
+        value.setTextColor(Color.parseColor(isInTime ? "#00FF88" : "#06B6D4"));
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        valLp.topMargin = dp(2);
+        value.setLayoutParams(valLp);
+        pill.addView(value);
+
+        if (isInTime) inTimeValueView = value;
+        else outTimeValueView = value;
+
+        return pill;
     }
 
     @Override
@@ -540,6 +671,10 @@ public class QuickLogWidgetActivity extends Activity {
             currentInTime = prefs.getString(WorkTrackQuickWidget.KEY_IN_TIME, "");
             currentOutTime = prefs.getString(WorkTrackQuickWidget.KEY_OUT_TIME, "");
         }
+
+        String nowTime = getNowTime();
+        selectedInTime = (currentInTime != null && !currentInTime.trim().isEmpty()) ? currentInTime : nowTime;
+        selectedOutTime = (currentOutTime != null && !currentOutTime.trim().isEmpty()) ? currentOutTime : nowTime;
 
         Window window = getWindow();
         if (window != null) {
@@ -602,49 +737,56 @@ public class QuickLogWidgetActivity extends Activity {
         header.addView(closeBtn);
         card.addView(header);
 
-        int statusColor = WorkTrackQuickWidget.getStatusColor(currentStatus, currentIsLate);
-        String statusText;
-        if (currentStatus == null || currentStatus.isEmpty()) {
-            statusText = "Not logged yet today";
-        } else {
-            statusText = currentStatus + (currentIsLate ? " (Late)" : "");
-            if (!currentInTime.isEmpty() || !currentOutTime.isEmpty()) {
-                statusText += "  •  " + (currentInTime.isEmpty() ? "--:--" : currentInTime)
-                    + " → " + (currentOutTime.isEmpty() ? "--:--" : currentOutTime);
-            }
-        }
-        TextView summary = new TextView(this);
-        summary.setText(statusText);
-        summary.setTextColor(statusColor);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        summary.setPadding(dp(10), dp(6), dp(10), dp(6));
+        summaryView = new TextView(this);
+        summaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        summaryView.setPadding(dp(10), dp(6), dp(10), dp(6));
         LinearLayout.LayoutParams summaryLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
         summaryLp.topMargin = dp(10);
-        summaryLp.bottomMargin = dp(12);
-        summary.setLayoutParams(summaryLp);
-        GradientDrawable summaryBg = new GradientDrawable();
-        summaryBg.setColor(Color.parseColor("#18FFFFFF"));
-        summaryBg.setCornerRadius(dp(10));
-        summaryBg.setStroke(dp(1), statusColor & 0x55FFFFFF);
-        summary.setBackground(summaryBg);
-        card.addView(summary);
+        summaryLp.bottomMargin = dp(10);
+        summaryView.setLayoutParams(summaryLp);
+        refreshSummaryBanner();
+        card.addView(summaryView);
 
+        // Interactive manual In-Time / Out-Time pills (tap to open Android TimePickerDialog)
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams timeRowLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        timeRowLp.bottomMargin = dp(10);
+        timeRow.setLayoutParams(timeRowLp);
+
+        LinearLayout inPill = buildTimePill("IN TIME (TAP TO EDIT)", selectedInTime, true);
+        LinearLayout outPill = buildTimePill("OUT TIME (TAP TO EDIT)", selectedOutTime, false);
+        timeRow.addView(inPill, pillParams(true));
+        timeRow.addView(outPill, pillParams(false));
+        card.addView(timeRow);
+
+        // Quick clock buttons: In Now / Out Now
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.addView(buildActionButton("In Now", "#00FF88", "#050807", true, v -> {
             String now = getNowTime();
-            saveWidgetLog("in_now", "Present", now, currentOutTime, "Clocked IN at " + now);
+            selectedInTime = now;
+            if (inTimeValueView != null) inTimeValueView.setText(formatDisplayTime(now));
+            String outToSave = (currentOutTime != null && !currentOutTime.trim().isEmpty())
+                ? currentOutTime
+                : "";
+            saveWidgetLog("in_now", "Present", selectedInTime, outToSave, "Clocked IN at " + formatDisplayTime(now));
         }), buttonParams(true));
         row1.addView(buildActionButton("Out Now", "#06B6D4", "#041418", true, v -> {
             String now = getNowTime();
-            String inTime = currentInTime.isEmpty() ? shiftInTime : currentInTime;
-            saveWidgetLog("out_now", "Present", inTime, now, "Clocked OUT at " + now);
+            selectedOutTime = now;
+            if (outTimeValueView != null) outTimeValueView.setText(formatDisplayTime(now));
+            saveWidgetLog("out_now", "Present", selectedInTime, selectedOutTime, "Clocked OUT at " + formatDisplayTime(now));
         }), buttonParams(false));
         card.addView(row1);
 
+        // Status buttons: Present / Leave / Holiday (saves chosen status + edited In/Out times)
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
@@ -655,17 +797,15 @@ public class QuickLogWidgetActivity extends Activity {
         row2.setLayoutParams(row2Lp);
 
         row2.addView(buildActionButton("Present", "#1E00FF88", "#00FF88", false, v -> {
-            String inTime = currentInTime.isEmpty() ? shiftInTime : currentInTime;
-            String outTime = currentOutTime.isEmpty() ? shiftOutTime : currentOutTime;
-            saveWidgetLog("status", "Present", inTime, outTime, "Marked Present");
+            saveWidgetLog("status", "Present", selectedInTime, selectedOutTime, "Marked Present");
         }), tripleParams(0));
 
         row2.addView(buildActionButton("Leave", "#22FF4444", "#FF6B6B", false, v -> {
-            saveWidgetLog("status", "Full Day Leave", "", "", "Marked Leave");
+            saveWidgetLog("status", "Full Day Leave", selectedInTime, selectedOutTime, "Marked Leave");
         }), tripleParams(1));
 
         row2.addView(buildActionButton("Holiday", "#22A855F7", "#C084FC", false, v -> {
-            saveWidgetLog("status", "Holiday", "", "", "Marked Holiday");
+            saveWidgetLog("status", "Holiday", selectedInTime, selectedOutTime, "Marked Holiday");
         }), tripleParams(2));
 
         card.addView(row2);
@@ -674,8 +814,15 @@ public class QuickLogWidgetActivity extends Activity {
         setContentView(outer);
     }
 
+    private LinearLayout.LayoutParams pillParams(boolean left) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (left) lp.rightMargin = dp(6);
+        else lp.leftMargin = dp(6);
+        return lp;
+    }
+
     private LinearLayout.LayoutParams buttonParams(boolean left) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
         if (left) lp.rightMargin = dp(6);
         else lp.leftMargin = dp(6);
         return lp;
@@ -759,7 +906,7 @@ public class QuickLogWidgetActivity extends Activity {
 }
 `;
 
-const WORKTRACK_WIDGET_PLUGIN_SOURCE = `package com.worktrack.app;
+const WORKTRACK_WIDGET_PLUGIN_SOURCE = `package com.worktrack.proattendance2026;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -830,7 +977,7 @@ public class WorkTrackWidgetPlugin extends Plugin {
 }
 `;
 
-const MAIN_ACTIVITY_SOURCE = `package com.worktrack.app;
+const MAIN_ACTIVITY_SOURCE = `package com.worktrack.proattendance2026;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
@@ -952,7 +1099,7 @@ const PROGUARD_RULES_CONTENT = `# WorkTrack ProGuard / R8 Keep Rules
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
 # Keep WorkTrack app classes, Capacitor plugins, and Android widgets
--keep class com.worktrack.app.** { *; }
+-keep class com.worktrack.proattendance2026.** { *; }
 -keep class com.getcapacitor.** { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
@@ -995,6 +1142,14 @@ ${cacheEntry}
   }
 }
 
+function setApplicationAttribute(manifest, attrName, attrValue) {
+  const attrRegex = new RegExp(`(<application\\b[^>]*?\\s)${attrName}="[^"]*"`, 's');
+  if (attrRegex.test(manifest)) {
+    return manifest.replace(attrRegex, `$1${attrName}="${attrValue}"`);
+  }
+  return manifest.replace(/<application\b/, `<application\n        ${attrName}="${attrValue}"`);
+}
+
 function updateAndroidManifest() {
   if (!fs.existsSync(MANIFEST_PATH)) {
     throw new Error(`AndroidManifest.xml not found at ${MANIFEST_PATH}`);
@@ -1015,6 +1170,10 @@ function updateAndroidManifest() {
     );
   }
 
+  // Enforce Android security hardening on <application>
+  manifest = setApplicationAttribute(manifest, 'android:allowBackup', 'false');
+  manifest = setApplicationAttribute(manifest, 'android:usesCleartextTraffic', 'false');
+
   if (!manifest.includes('${applicationId}.fileprovider')) {
     const providerBlock = `
         <provider
@@ -1029,6 +1188,12 @@ function updateAndroidManifest() {
     </application>`;
     manifest = manifest.replace('</application>', providerBlock);
   }
+
+  // Ensure MainActivity launcher explicitly stays exported="true"
+  manifest = manifest.replace(
+    /(<activity\b[^>]*android:name="(?:\.MainActivity|com\.worktrack\.proattendance2026\.MainActivity)"[^>]*android:exported=")[^"]*"/s,
+    '$1true"'
+  );
 
   if (!manifest.includes('android:name=".WorkTrackQuickWidget"')) {
     const receiverBlock = `
@@ -1045,6 +1210,11 @@ function updateAndroidManifest() {
         </receiver>
     </application>`;
     manifest = manifest.replace('</application>', receiverBlock);
+  } else {
+    manifest = manifest.replace(
+      /(<receiver\b[^>]*android:name="\.WorkTrackQuickWidget"[^>]*android:exported=")[^"]*"/s,
+      '$1true"'
+    );
   }
 
   if (!manifest.includes('android:name=".QuickLogWidgetActivity"')) {
@@ -1052,15 +1222,39 @@ function updateAndroidManifest() {
         <activity
             android:name=".QuickLogWidgetActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:taskAffinity=""
             android:theme="@style/WorkTrackWidgetDialog" />
     </application>`;
     manifest = manifest.replace('</application>', activityBlock);
+  } else {
+    manifest = manifest.replace(
+      /(<activity\b[^>]*android:name="\.QuickLogWidgetActivity"[^>]*android:exported=")[^"]*"/s,
+      '$1true"'
+    );
   }
 
+  // Ensure internal components (FileProvider or any other non-allowlisted receiver/activity/service) stay exported="false"
+  manifest = manifest.replace(
+    /(<provider\b[^>]*android:exported=")[^"]*"/gs,
+    '$1false"'
+  );
+  manifest = manifest.replace(/<(activity|receiver)\b[^>]*>/gs, (tag) => {
+    const isAllowlisted =
+      tag.includes('MainActivity') ||
+      tag.includes('.WorkTrackQuickWidget') ||
+      tag.includes('.QuickLogWidgetActivity');
+    if (isAllowlisted) return tag;
+    if (/android:exported="[^"]*"/.test(tag)) {
+      return tag.replace(/android:exported="[^"]*"/, 'android:exported="false"');
+    }
+    return tag.replace(/\/?>/, (end) => ` android:exported="false"${end}`);
+  });
+
   fs.writeFileSync(MANIFEST_PATH, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml (permissions, FileProvider, widget receiver & popup activity)');
+  console.log(
+    'Updated AndroidManifest.xml (allowBackup=false, usesCleartextTraffic=false, explicit exported rules, permissions, FileProvider & widget)'
+  );
 }
 
 function findMatchingBrace(text, openBraceIndex) {
@@ -1088,7 +1282,13 @@ function updateBuildGradle() {
 
   let gradle = fs.readFileSync(BUILD_GRADLE, 'utf8');
 
-  // 1. Dynamic versionCode and versionName
+  // 1. Permanent production applicationId/namespace and dynamic versionCode/versionName
+  if (/namespace\s+["'][^"']*["']/.test(gradle)) {
+    gradle = gradle.replace(/namespace\s+["'][^"']*["']/, `namespace "${APP_ID}"`);
+  }
+  if (/applicationId\s+["'][^"']*["']/.test(gradle)) {
+    gradle = gradle.replace(/applicationId\s+["'][^"']*["']/, `applicationId "${APP_ID}"`);
+  }
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${APP_VERSION_CODE}`);
   gradle = gradle.replace(/versionName\s+["'][^"']*["']/, `versionName "${APP_VERSION}"`);
 

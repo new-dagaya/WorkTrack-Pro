@@ -33,19 +33,26 @@ BG_COLORS_XML = f"""<?xml version="1.0" encoding="utf-8"?>
 
 
 def extract_clean_monogram(src: Image.Image) -> Image.Image:
-    """Convert pure #050807 background pixels to transparent, keeping only the crisp #00ff88 emblem."""
+    """Strip pure #050807 background to transparent while preserving both #00ff88 and #ffffff colors."""
     rgba = src.convert("RGBA")
     pixels = rgba.load()
     w, h = rgba.size
+    bg_r, bg_g, bg_b = 5.0, 8.0, 7.0
     for y in range(h):
         for x in range(w):
-            _, g, _, a = pixels[x, y]
-            # Background is (5, 8, 7); monogram is (0, 255, 136)
-            alpha = max(0.0, min(1.0, (g - 8.0) / (255.0 - 8.0))) * (a / 255.0)
-            if alpha <= 0.01:
+            r, g, b, a = pixels[x, y]
+            # Background is (5, 8, 7); green W/check is (0, 255, 136); white T is (255, 255, 255)
+            dr = max(0.0, r - bg_r) / (255.0 - bg_r)
+            dg = max(0.0, g - bg_g) / (255.0 - bg_g)
+            db = max(0.0, b - bg_b) / (255.0 - bg_b)
+            alpha = max(dr, dg, db) * (a / 255.0)
+            if alpha <= 0.02:
                 pixels[x, y] = (0, 0, 0, 0)
             else:
-                pixels[x, y] = (0, 255, 136, int(round(alpha * 255)))
+                out_r = max(0, min(255, int(round((r - bg_r * (1.0 - alpha)) / alpha))))
+                out_g = max(0, min(255, int(round((g - bg_g * (1.0 - alpha)) / alpha))))
+                out_b = max(0, min(255, int(round((b - bg_b * (1.0 - alpha)) / alpha))))
+                pixels[x, y] = (out_r, out_g, out_b, int(round(alpha * 255)))
     return rgba
 
 

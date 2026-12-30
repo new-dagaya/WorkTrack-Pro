@@ -147,19 +147,20 @@ function renderIconRgba(size, mode) {
       const wDist = Math.min(dW1, dW2, dW3, dW4);
       const wAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, wDist);
 
-      // Bold "T" monogram in Neon Green #00ff88
+      // Bold "T" monogram in crisp White #ffffff
       const dT1 = distSegment(ex, ey, 0.24, -0.32, 0.68, -0.32);
       const dT2 = distSegment(ex, ey, 0.46, -0.32, 0.46, 0.20);
       const tDist = Math.min(dT1, dT2);
       const tAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, tDist);
 
-      // Clean checkmark accent below "WT" in Neon Green #00ff88
+      // Clean checkmark curve below "WT" in Neon Green #00ff88
       const dC1 = distSegment(ex, ey, -0.20, 0.48, -0.02, 0.65);
       const dC2 = distSegment(ex, ey, -0.02, 0.65, 0.26, 0.36);
       const cDist = Math.min(dC1, dC2);
       const cAlpha = 1 - smoothstep(0.062 - eaa, 0.062 + eaa, cDist);
 
-      const fgAlpha = Math.max(wAlpha, tAlpha, cAlpha);
+      const greenAlpha = Math.max(wAlpha, cAlpha);
+      const fgAlpha = Math.max(greenAlpha, tAlpha);
 
       let outR = 5;
       let outG = 8;
@@ -167,14 +168,24 @@ function renderIconRgba(size, mode) {
       let outA = bgAlpha;
 
       if (mode === 'foreground') {
-        outR = 0;
-        outG = 255;
-        outB = 136;
-        outA = fgAlpha;
-      } else if (fgAlpha > 0) {
-        outR = outR * (1 - fgAlpha) + 0 * fgAlpha;
-        outG = outG * (1 - fgAlpha) + 255 * fgAlpha;
-        outB = outB * (1 - fgAlpha) + 136 * fgAlpha;
+        if (fgAlpha > 0) {
+          const tRatio = tAlpha / Math.max(fgAlpha, 1e-5);
+          outR = 255 * tRatio;
+          outG = 255;
+          outB = 136 * (1 - tRatio) + 255 * tRatio;
+          outA = fgAlpha;
+        }
+      } else {
+        if (greenAlpha > 0) {
+          outR = outR * (1 - greenAlpha) + 0 * greenAlpha;
+          outG = outG * (1 - greenAlpha) + 255 * greenAlpha;
+          outB = outB * (1 - greenAlpha) + 136 * greenAlpha;
+        }
+        if (tAlpha > 0) {
+          outR = outR * (1 - tAlpha) + 255 * tAlpha;
+          outG = outG * (1 - tAlpha) + 255 * tAlpha;
+          outB = outB * (1 - tAlpha) + 255 * tAlpha;
+        }
       }
 
       const idx = (y * size + x) * 4;

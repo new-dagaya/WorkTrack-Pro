@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.worktrack.app',
+  appId: 'com.worktrack.proattendance2026',
   appName: 'WorkTrack',
   webDir: 'dist',
   server: {
@@ -15,7 +15,7 @@ const config: CapacitorConfig = {
     },
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     backgroundColor: '#050807',
   },
 };
