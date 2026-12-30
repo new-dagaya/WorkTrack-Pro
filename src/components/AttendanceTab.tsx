@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CalendarPlus,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Download,
   Edit3,
+  FileSpreadsheet,
   Palmtree,
   Sparkles,
   Trash2,
@@ -14,7 +15,6 @@ import {
 } from 'lucide-react';
 import { AttendanceRecord, AttendanceStatus, JobProfile } from '../types';
 import {
-  exportMonthlyCsv,
   formatDayHeading,
   formatDuration,
   formatMonthLabel,
@@ -25,8 +25,10 @@ import {
   getRecordWorkedMinutes,
   getTodayDateId,
   getTotalOutingsMinutes,
+  isRecordLate,
   shiftMonthKey,
 } from '../lib/calculations';
+import { exportMonthlyExcel } from '../lib/excelExport';
 
 interface AttendanceTabProps {
   job: JobProfile;
@@ -35,10 +37,11 @@ interface AttendanceTabProps {
   onChangeMonth: (monthKey: string) => void;
   onAddLog: (dateId?: string) => void;
   onEditLog: (record: AttendanceRecord) => void;
-  onDeleteLog: (dateId: string) => Promise<void> | void;
+  onDeleteLog: (dateId: string) => void;
+  onNotify?: (message: string, type?: 'error' | 'success' | 'info') => void;
 }
 
-type StatusFilter = 'all' | 'present' | 'leaves' | 'outings' | 'holidays';
+type StatusFilter = 'all' | 'present' | 'late' | 'leaves' | 'outings' | 'holidays';
 
 function getStatusVisuals(status: AttendanceStatus) {
   switch (status) {
@@ -83,8 +86,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   onAddLog,
   onEditLog,
   onDeleteLog,
+  onNotify,
 }) => {
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const [exporting, setExporting] = useState(false);
 
   const monthRecords = useMemo(() => {
     return Object.values(recordsMap)
@@ -92,6 +97,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       .filter((r) => {
         if (filter === 'all') return true;
         if (filter === 'present') return r.status === AttendanceStatus.PRESENT;
+        if (filter === 'late') return isRecordLate(r, job);
         if (filter === 'leaves') {
           return (
             r.status === AttendanceStatus.FULL_DAY_LEAVE ||
@@ -105,15 +111,32 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         return true;
       })
       .sort((a, b) => b.dateId.localeCompare(a.dateId));
-  }, [recordsMap, selectedMonthKey, filter]);
+  }, [recordsMap, selectedMonthKey, filter, job]);
 
   const filterButtons: Array<{ key: StatusFilter; label: string }> = [
     { key: 'all', label: 'All' },
     { key: 'present', label: 'Present' },
+    { key: 'late', label: 'Late' },
     { key: 'leaves', label: 'Leaves' },
     { key: 'outings', label: 'Gate Passes' },
     { key: 'holidays', label: 'Holidays' },
   ];
+
+  const handleExportExcel = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const result = await exportMonthlyExcel(job, recordsMap, selectedMonthKey);
+      if (result.method === 'downloaded') {
+        onNotify?.(`Exported ${result.fileName}`, 'success');
+      }
+    } catch (err) {
+      console.error('Excel export failed:', err);
+      onNotify?.('Failed to export Excel report. Please try again.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -147,11 +170,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
-              onClick={() => exportMonthlyCsv(job, recordsMap, selectedMonthKey)}
-              className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm font-semibold border border-emerald-600/25 dark:border-[#00ff88]/30 text-slate-800 dark:text-[#00ff88] bg-emerald-500/5 dark:bg-[#00ff88]/8 hover:bg-emerald-500/12 transition-colors whitespace-nowrap"
+              onClick={handleExportExcel}
+              disabled={exporting}
+              className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm font-semibold border border-emerald-600/25 dark:border-[#00ff88]/30 text-slate-800 dark:text-[#00ff88] bg-emerald-500/5 dark:bg-[#00ff88]/8 hover:bg-emerald-500/12 transition-colors whitespace-nowrap disabled:opacity-60"
             >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>Export CSV</span>
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>{exporting ? 'Exporting...' : 'Export Excel'}</span>
             </button>
             <button
               type="button"
@@ -213,6 +237,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             const otMins = getRecordOtMinutes(record, job);
             const outings = record.outings || [];
             const totalOutingMins = getTotalOutingsMinutes(outings);
+            const isLate = isRecordLate(record, job);
 
             return (
               <article
@@ -230,7 +255,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                     <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
                       {formatted}
                     </h3>
-                    <div className="mt-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span
                         className={`inline-flex items-center gap-1.5 ${visuals.colorClass} px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap`}
                       >
@@ -240,6 +265,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                           {record.leaveCategory ? ` · ${record.leaveCategory}` : ''}
                         </span>
                       </span>
+                      {isLate && (
+                        <span className="inline-flex items-center gap-1 text-cyan-700 dark:text-[#06b6d4] bg-[#06b6d4]/12 border border-[#06b6d4]/35 px-2 py-1 rounded-lg text-xs font-semibold whitespace-nowrap">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Late</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 

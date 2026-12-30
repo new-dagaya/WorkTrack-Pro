@@ -1,13 +1,15 @@
-import React, { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Briefcase,
+  CheckCircle2,
   ClipboardList,
   LayoutDashboard,
   Pencil,
   Plus,
   RotateCcw,
   Settings as SettingsIcon,
+  X,
 } from 'lucide-react';
 import {
   auth,
@@ -43,6 +45,11 @@ import { JobProfileModal } from './components/JobProfileModal';
 import { AttendanceLogModal } from './components/AttendanceLogModal';
 import { SettingsModal } from './components/SettingsModal';
 import { cleanupCachedApks, DEFAULT_GITHUB_REPO } from './lib/apkUpdater';
+import {
+  drainPendingWidgetLogs,
+  normalizeWidgetStatus,
+  syncTodayToWidget,
+} from './lib/widgetBridge';
 import { WorkTrackLogo } from './components/WorkTrackLogo';
 
 const THEME_STORAGE_KEY = 'worktrack_theme';
@@ -151,6 +158,28 @@ function WorkTrackApp() {
   const [logModalOpen, setLogModalOpen] = useState(false);
   const [logModalDateId, setLogModalDateId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Toast notifications (used for background sync errors & export confirmations)
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    type: 'error' | 'success' | 'info';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback(
+    (message: string, type: 'error' | 'success' | 'info' = 'error') => {
+      const id = Date.now();
+      setToast({ id, message, type });
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, 4200);
+    },
+    []
+  );
 
   // Sync Tailwind dark class & browser theme-color
   useEffect(() => {
@@ -281,40 +310,43 @@ function WorkTrackApp() {
     await logoutUser();
   };
 
-  const handleSaveJob = async (job: JobProfile) => {
-    if (isDemoMode) {
-      setJobs((prev) => {
-        const exists = prev.some((j) => j.id === job.id);
-        return exists ? prev.map((j) => (j.id === job.id ? job : j)) : [...prev, job];
-      });
-      setActiveJobId(job.id);
-      return;
-    }
-    if (!user) return;
-    await saveJobProfile(user.uid, job);
+  const handleSaveJob = (job: JobProfile) => {
+    // 0ms optimistic local state update
+    setJobs((prev) => {
+      const exists = prev.some((j) => j.id === job.id);
+      return exists ? prev.map((j) => (j.id === job.id ? job : j)) : [...prev, job];
+    });
     setActiveJobId(job.id);
+
+    if (isDemoMode || !user) return;
+    // Sync to Firestore asynchronously in the background (persistentLocalCache handles offline queuing)
+    saveJobProfile(user.uid, job).catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : 'Network error';
+      showToast(`Cloud sync failed for "${job.companyName}": ${detail}`, 'error');
+    });
   };
 
-  const handleDeleteJob = async (jobId: string) => {
-    if (isDemoMode) {
-      setJobs((prev) => {
-        const remaining = prev.filter((j) => j.id !== jobId);
-        if (activeJobId === jobId) {
-          setActiveJobId(remaining[0]?.id || '');
-        }
-        return remaining;
-      });
-      return;
-    }
-    if (!user) return;
-    await deleteJobProfile(user.uid, jobId);
-    const remaining = jobs.filter((j) => j.id !== jobId);
-    setActiveJobId(remaining[0]?.id || '');
+  const handleDeleteJob = (jobId: string) => {
+    // 0ms optimistic local state update
+    setJobs((prev) => {
+      const remaining = prev.filter((j) => j.id !== jobId);
+      if (activeJobId === jobId) {
+        setActiveJobId(remaining[0]?.id || '');
+      }
+      return remaining;
+    });
+
+    if (isDemoMode || !user) return;
+    deleteJobProfile(user.uid, jobId).catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : 'Network error';
+      showToast(`Could not delete job from cloud: ${detail}`, 'error');
+    });
   };
 
-  const handleSaveRecord = async (record: AttendanceRecord) => {
-    if (!activeJob) return;
-    if (isDemoMode) {
+  const handleSaveRecord = useCallback(
+    (record: AttendanceRecord) => {
+      if (!activeJob) return;
+      // 0ms optimistic local state update
       setAttendanceByJob((prev) => ({
         ...prev,
         [activeJob.id]: {
@@ -322,27 +354,97 @@ function WorkTrackApp() {
           [record.dateId]: record,
         },
       }));
-      return;
-    }
-    if (!user) return;
-    await saveAttendanceRecord(user.uid, activeJob.id, record);
-  };
 
-  const handleDeleteRecord = async (dateId: string) => {
-    if (!activeJob) return;
-    if (isDemoMode) {
-      setAttendanceByJob((prev) => {
-        const nextMap = { ...(prev[activeJob.id] || {}) };
-        delete nextMap[dateId];
-        return { ...prev, [activeJob.id]: nextMap };
+      if (record.dateId === getTodayDateId()) {
+        syncTodayToWidget(record, activeJob);
+      }
+
+      if (isDemoMode || !user) return;
+      // Fire-and-forget Firestore write (offline cache guarantees instant local persistence)
+      saveAttendanceRecord(user.uid, activeJob.id, record).catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : 'Network error';
+        showToast(`Cloud sync failed for ${record.dateId}: ${detail}`, 'error');
       });
-      return;
+    },
+    [activeJob, isDemoMode, user, showToast]
+  );
+
+  const handleDeleteRecord = (dateId: string) => {
+    if (!activeJob) return;
+    // 0ms optimistic local state update
+    setAttendanceByJob((prev) => {
+      const nextMap = { ...(prev[activeJob.id] || {}) };
+      delete nextMap[dateId];
+      return { ...prev, [activeJob.id]: nextMap };
+    });
+
+    if (dateId === getTodayDateId()) {
+      syncTodayToWidget(null, activeJob);
     }
-    if (!user) return;
-    await deleteAttendanceRecord(user.uid, activeJob.id, dateId);
+
+    if (isDemoMode || !user) return;
+    deleteAttendanceRecord(user.uid, activeJob.id, dateId).catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : 'Network error';
+      showToast(`Could not delete log for ${dateId}: ${detail}`, 'error');
+    });
   };
 
-  const handleQuickClockIn = async () => {
+  // Two-way widget sync: push today's status whenever activeJob or today's record changes
+  useEffect(() => {
+    if (!activeJob) return;
+    const todayRec = activeRecordsMap[getTodayDateId()] || null;
+    syncTodayToWidget(todayRec, activeJob);
+  }, [activeJob, activeRecordsMap]);
+
+  // Two-way widget sync: drain logs queued from QuickLogWidgetActivity on startup & resume
+  useEffect(() => {
+    if (!activeJob) return;
+    let cancelled = false;
+
+    const applyPendingWidgetLogs = async () => {
+      const pending = await drainPendingWidgetLogs();
+      if (cancelled || pending.length === 0) return;
+
+      for (const item of pending) {
+        const existing = activeRecordsMap[item.dateId];
+        const nextStatus = normalizeWidgetStatus(item.status);
+        const isOffDay =
+          nextStatus === AttendanceStatus.FULL_DAY_LEAVE ||
+          nextStatus === AttendanceStatus.HOLIDAY;
+        const merged: AttendanceRecord = {
+          dateId: item.dateId,
+          status: nextStatus,
+          ...(existing?.leaveCategory ? { leaveCategory: existing.leaveCategory } : {}),
+          inTime: isOffDay ? '' : item.inTime || existing?.inTime || '',
+          outTime: isOffDay ? '' : item.outTime || existing?.outTime || '',
+          outings: existing?.outings || [],
+          notes: existing?.notes || '',
+          updatedAt: item.updatedAt || Date.now(),
+        };
+        handleSaveRecord(merged);
+      }
+    };
+
+    applyPendingWidgetLogs();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        applyPendingWidgetLogs();
+      }
+    };
+    const onFocus = () => {
+      applyPendingWidgetLogs();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [activeJob, activeRecordsMap, handleSaveRecord]);
+
+  const handleQuickClockIn = () => {
     if (!activeJob) return;
     const todayId = getTodayDateId();
     const existing = activeRecordsMap[todayId];
@@ -350,17 +452,17 @@ function WorkTrackApp() {
     const record: AttendanceRecord = {
       dateId: todayId,
       status: existing?.status || AttendanceStatus.PRESENT,
-      leaveCategory: existing?.leaveCategory,
+      ...(existing?.leaveCategory ? { leaveCategory: existing.leaveCategory } : {}),
       inTime: now,
       outTime: existing?.outTime || '',
       outings: existing?.outings || [],
       notes: existing?.notes || '',
       updatedAt: Date.now(),
     };
-    await handleSaveRecord(record);
+    handleSaveRecord(record);
   };
 
-  const handleQuickClockOut = async () => {
+  const handleQuickClockOut = () => {
     if (!activeJob) return;
     const todayId = getTodayDateId();
     const existing = activeRecordsMap[todayId];
@@ -368,14 +470,14 @@ function WorkTrackApp() {
     const record: AttendanceRecord = {
       dateId: todayId,
       status: existing?.status || AttendanceStatus.PRESENT,
-      leaveCategory: existing?.leaveCategory,
+      ...(existing?.leaveCategory ? { leaveCategory: existing.leaveCategory } : {}),
       inTime: existing?.inTime || activeJob.defaultInTime,
       outTime: now,
       outings: existing?.outings || [],
       notes: existing?.notes || '',
       updatedAt: Date.now(),
     };
-    await handleSaveRecord(record);
+    handleSaveRecord(record);
   };
 
   const handleOpenDateLog = (dateId: string) => {
@@ -563,6 +665,7 @@ function WorkTrackApp() {
             onAddLog={(dateId) => handleOpenDateLog(dateId || getTodayDateId())}
             onEditLog={(rec) => handleOpenDateLog(rec.dateId)}
             onDeleteLog={handleDeleteRecord}
+            onNotify={showToast}
           />
         )}
       </main>
@@ -636,6 +739,38 @@ function WorkTrackApp() {
         isDemoMode={isDemoMode}
         onSignOut={handleSignOut}
       />
+
+      {/* Lightweight Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[90] w-[calc(100%-2rem)] max-w-sm"
+        >
+          <div
+            className={`px-4 py-3 rounded-2xl glass-elevated shadow-2xl flex items-center gap-2.5 text-xs font-semibold border ${
+              toast.type === 'error'
+                ? 'border-red-500/40 text-red-700 dark:text-red-300'
+                : 'border-[#00b862]/40 dark:border-[#00ff88]/40 text-slate-900 dark:text-[#00ff88]'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#00b862] dark:text-[#00ff88]" />
+            )}
+            <span className="flex-1 break-words">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

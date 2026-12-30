@@ -67,6 +67,9 @@ jobs:
           APP_VERSION_CODE: ${{ steps.version.outputs.code }}
         run: node scripts/setup-android-updater.mjs
 
+      - name: Setup Android quick-log widget & R8/ARM64 shrinking
+        run: node scripts/setup-android-widget.mjs
+
       - name: Generate custom WorkTrack Android icons
         run: node scripts/generate-android-icons.mjs
 

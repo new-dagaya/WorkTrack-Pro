@@ -8,8 +8,8 @@ interface JobProfileModalProps {
   editingJob: JobProfile | null;
   canDelete: boolean;
   onClose: () => void;
-  onSave: (job: JobProfile) => Promise<void> | void;
-  onDelete?: (jobId: string) => Promise<void> | void;
+  onSave: (job: JobProfile) => void;
+  onDelete?: (jobId: string) => void;
 }
 
 export const JobProfileModal: React.FC<JobProfileModalProps> = ({
@@ -28,7 +28,6 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
   const [casualQuota, setCasualQuota] = useState('7');
   const [medicalQuota, setMedicalQuota] = useState('7');
   const [shortLeaveQuota, setShortLeaveQuota] = useState('2');
-  const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,36 +58,29 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!companyName.trim()) {
       setError('Company / Job name is required.');
       return;
     }
-    setSaving(true);
-    try {
-      const job: JobProfile = {
-        ...(editingJob ? editingJob : {}),
-        id: editingJob ? editingJob.id : `job_${Date.now()}`,
-        companyName: companyName.trim(),
-        startDate: startDate || getTodayDateId(),
-        defaultInTime: defaultInTime || '08:30',
-        defaultOutTime: defaultOutTime || '17:00',
-        quotas: {
-          annual: Math.max(0, Number(annualQuota) || 0),
-          casual: Math.max(0, Number(casualQuota) || 0),
-          medical: Math.max(0, Number(medicalQuota) || 0),
-          shortLeave: Math.max(0, Number(shortLeaveQuota) || 0),
-        },
-        createdAt: editingJob ? editingJob.createdAt : Date.now(),
-      };
-      await onSave(job);
-      onClose();
-    } catch {
-      setError('Failed to save job profile.');
-    } finally {
-      setSaving(false);
-    }
+    const job: JobProfile = {
+      ...(editingJob ? editingJob : {}),
+      id: editingJob ? editingJob.id : `job_${Date.now()}`,
+      companyName: companyName.trim(),
+      startDate: startDate || getTodayDateId(),
+      defaultInTime: defaultInTime || '08:30',
+      defaultOutTime: defaultOutTime || '17:00',
+      quotas: {
+        annual: Math.max(0, Number(annualQuota) || 0),
+        casual: Math.max(0, Number(casualQuota) || 0),
+        medical: Math.max(0, Number(medicalQuota) || 0),
+        shortLeave: Math.max(0, Number(shortLeaveQuota) || 0),
+      },
+      createdAt: editingJob ? editingJob.createdAt : Date.now(),
+    };
+    onSave(job);
+    onClose();
   };
 
   return (
@@ -228,8 +220,8 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
               confirmDelete ? (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await onDelete(editingJob.id);
+                  onClick={() => {
+                    onDelete(editingJob.id);
                     onClose();
                   }}
                   className="min-h-[44px] px-4 rounded-xl text-xs font-bold bg-red-600 text-white hover:bg-red-700 transition-colors"
@@ -260,10 +252,9 @@ export const JobProfileModal: React.FC<JobProfileModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn disabled:opacity-60"
+                className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn"
               >
-                {saving ? 'Saving...' : editingJob ? 'Save Changes' : 'Create Job'}
+                {editingJob ? 'Save Changes' : 'Create Job'}
               </button>
             </div>
           </div>

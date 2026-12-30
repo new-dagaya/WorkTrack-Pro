@@ -21,6 +21,7 @@ import {
   getCurrentTimeHHMM,
   getRecentMonthKeys,
   getTodayDateId,
+  isRecordLate,
   pad2,
   parseTimeToMinutes,
   shiftMonthKey,
@@ -167,30 +168,32 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
 
           {/* 7-column Date Grid — Strictly ONLY date number + single centered dot underneath */}
-          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+          <div key={selectedMonthKey} className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.day || !cell.dateId) {
                 return <div key={`empty-${idx}`} className="h-11 sm:h-12" />;
               }
 
               const rec = recordsMap[cell.dateId];
-              const dotColor = getCalendarDotColor(rec?.status);
+              const isLateDay = isRecordLate(rec, job);
+              const dotColor = getCalendarDotColor(rec?.status, isLateDay);
               const isToday = cell.dateId === todayId;
+              const dotDelayMs = Math.min((cell.day - 1) * 14, 340);
 
               return (
                 <button
                   key={cell.dateId}
                   type="button"
                   onClick={() => onOpenDateLog(cell.dateId!)}
-                  aria-label={`Open attendance log for ${cell.dateId}`}
-                  className={`h-11 sm:h-12 rounded-xl flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
+                  aria-label={`Open attendance log for ${cell.dateId}${isLateDay ? ' (Late)' : ''}`}
+                  className={`group h-11 sm:h-12 rounded-xl flex flex-col items-center justify-center gap-1 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 ${
                     isToday
                       ? 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#00b862] dark:ring-[#00ff88]'
                       : 'hover:bg-slate-900/5 dark:hover:bg-white/5'
                   }`}
                 >
                   <span
-                    className={`text-xs sm:text-sm font-semibold font-mono-tabular leading-none ${
+                    className={`text-xs sm:text-sm font-semibold font-mono-tabular leading-none transition-transform duration-150 group-hover:scale-105 ${
                       isToday
                         ? 'text-[#008f4c] dark:text-[#00ff88] font-bold'
                         : 'text-slate-800 dark:text-slate-100'
@@ -199,10 +202,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     {cell.day}
                   </span>
                   <span
-                    className="w-1.5 h-1.5 rounded-full"
+                    className={`w-1.5 h-1.5 rounded-full ${dotColor ? 'wt-calendar-dot' : ''}`}
                     style={{
                       backgroundColor: dotColor ?? 'transparent',
                       boxShadow: dotColor ? `0 0 6px ${dotColor}` : 'none',
+                      animationDelay: dotColor ? `${dotDelayMs}ms` : undefined,
                     }}
                   />
                 </button>
@@ -211,21 +215,25 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
 
           {/* Accessible Legend */}
-          <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#00ff88]" />
+          <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span className="w-2 h-2 rounded-full bg-[#00ff88] wt-legend-dot" />
               <span>Present</span>
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#ffaa00]" />
+            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span className="w-2 h-2 rounded-full bg-[#06b6d4] wt-legend-dot" />
+              <span>Late</span>
+            </span>
+            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span className="w-2 h-2 rounded-full bg-[#ffaa00] wt-legend-dot" />
               <span>Half / Short</span>
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#ff4444]" />
+            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span className="w-2 h-2 rounded-full bg-[#ff4444] wt-legend-dot" />
               <span>Full Leave</span>
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#a855f7]" />
+            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span className="w-2 h-2 rounded-full bg-[#a855f7] wt-legend-dot" />
               <span>Holiday</span>
             </span>
           </div>
@@ -250,6 +258,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   <strong className="text-slate-900 dark:text-white">
                     {todayRecord ? todayRecord.status : 'Not clocked in yet'}
                   </strong>
+                  {isRecordLate(todayRecord, job) && (
+                    <span className="ml-1.5 text-[11px] font-semibold text-cyan-600 dark:text-[#06b6d4]">
+                      · Late
+                    </span>
+                  )}
                 </span>
                 {todayElapsedText && (
                   <span className="font-mono-tabular text-[#00a859] dark:text-[#00ff88] font-semibold">
@@ -311,23 +324,25 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
       {/* MONTHLY SUMMARY CARDS */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-        <div className="glass-card rounded-2xl p-4">
+        <div className="glass-card wt-summary-card wt-delay-0 rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Working Days</span>
-            <CalendarCheck className="w-4 h-4 text-[#00b862] dark:text-[#00ff88]" />
+            <CalendarCheck className="w-4 h-4 text-[#00b862] dark:text-[#00ff88] wt-summary-icon" />
           </div>
           <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
             {stats.workingDays}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {stats.presentDays} full · {stats.halfDays} half · {stats.holidayDays} holiday
+            {stats.presentDays} full
+            {stats.lateDays > 0 ? ` (${stats.lateDays} late)` : ''} · {stats.halfDays} half ·{' '}
+            {stats.holidayDays} holiday
           </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-4">
+        <div className="glass-card wt-summary-card wt-delay-1 rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Leaves Taken</span>
-            <Clock className="w-4 h-4 text-amber-500" />
+            <Clock className="w-4 h-4 text-amber-500 wt-summary-icon" />
           </div>
           <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
             {totalLeavesThisMonth}
@@ -337,10 +352,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-4">
+        <div className="glass-card wt-summary-card wt-delay-2 rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Total Outings</span>
-            <Timer className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+            <Timer className="w-4 h-4 text-sky-500 dark:text-sky-400 wt-summary-icon" />
           </div>
           <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono-tabular text-slate-900 dark:text-white">
             {formatDuration(stats.totalOutingMinutes)}
@@ -350,10 +365,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-4">
+        <div className="glass-card wt-summary-card wt-delay-3 rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Total Worked Hours</span>
-            <Hourglass className="w-4 h-4 text-[#00b862] dark:text-[#00ff88]" />
+            <Hourglass className="w-4 h-4 text-[#00b862] dark:text-[#00ff88] wt-summary-icon" />
           </div>
           <p className="mt-2 text-2xl sm:text-3xl font-extrabold font-mono-tabular text-[#009950] dark:text-[#00ff88] truncate">
             {formatDuration(stats.totalWorkedMinutes)}

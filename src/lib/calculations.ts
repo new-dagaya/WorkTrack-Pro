@@ -96,6 +96,26 @@ export function getRecordWorkedMinutes(record: AttendanceRecord): number {
   return Math.max(0, end - start - outingMins);
 }
 
+export function isRecordLate(
+  record: Pick<AttendanceRecord, 'status' | 'inTime'> | undefined | null,
+  job: Pick<JobProfile, 'defaultInTime'> | undefined | null
+): boolean {
+  if (!record || !job) return false;
+  if (record.status !== AttendanceStatus.PRESENT) return false;
+  const inMins = parseTimeToMinutes(record.inTime);
+  const shiftInMins = parseTimeToMinutes(job.defaultInTime);
+  if (inMins === null || shiftInMins === null) return false;
+  return inMins > shiftInMins;
+}
+
+export function getDisplayStatusLabel(
+  record: Pick<AttendanceRecord, 'status' | 'inTime'>,
+  job: Pick<JobProfile, 'defaultInTime'>
+): string {
+  if (isRecordLate(record, job)) return 'Late';
+  return record.status;
+}
+
 export function getRecordOtMinutes(record: AttendanceRecord, job: JobProfile): number {
   if (record.status !== AttendanceStatus.PRESENT) return 0;
   const shiftStart = parseTimeToMinutes(job.defaultInTime);
@@ -117,6 +137,7 @@ export function calculateMonthlyStats(
   );
 
   let presentDays = 0;
+  let lateDays = 0;
   let halfDays = 0;
   let shortLeaveCount = 0;
   let fullLeaveDays = 0;
@@ -138,6 +159,7 @@ export function calculateMonthlyStats(
     switch (r.status) {
       case AttendanceStatus.PRESENT:
         presentDays += 1;
+        if (isRecordLate(r, job)) lateDays += 1;
         break;
       case AttendanceStatus.SHORT_LEAVE:
         presentDays += 1; // Worked the shift with a short leave
@@ -176,6 +198,7 @@ export function calculateMonthlyStats(
     monthLabel: formatMonthLabel(monthKey),
     workingDays,
     presentDays,
+    lateDays,
     halfDays,
     shortLeaveCount,
     fullLeaveDays,
@@ -223,11 +246,14 @@ export function calculateAnnualQuotaUsage(
   return { annual, casual, medical };
 }
 
-export function getCalendarDotColor(status?: AttendanceStatus): string | null {
+export function getCalendarDotColor(
+  status?: AttendanceStatus,
+  isLate = false
+): string | null {
   if (!status) return null;
   switch (status) {
     case AttendanceStatus.PRESENT:
-      return '#00ff88'; // Green
+      return isLate ? '#06b6d4' : '#00ff88'; // Cyan for Late, Green for On-Time Present
     case AttendanceStatus.HALF_DAY_MORNING:
     case AttendanceStatus.HALF_DAY_EVENING:
     case AttendanceStatus.SHORT_LEAVE:

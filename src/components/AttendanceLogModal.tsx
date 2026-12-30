@@ -22,8 +22,8 @@ interface AttendanceLogModalProps {
   existingRecord: AttendanceRecord | null;
   job: JobProfile;
   onClose: () => void;
-  onSave: (record: AttendanceRecord) => Promise<void> | void;
-  onDelete?: (dateId: string) => Promise<void> | void;
+  onSave: (record: AttendanceRecord) => void;
+  onDelete?: (dateId: string) => void;
 }
 
 const STATUS_OPTIONS: SelectOption<AttendanceStatus>[] = [
@@ -78,7 +78,6 @@ export const AttendanceLogModal: React.FC<AttendanceLogModalProps> = ({
   const [outTime, setOutTime] = useState(job.defaultOutTime);
   const [outings, setOutings] = useState<OutingPass[]>([]);
   const [notes, setNotes] = useState('');
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -148,25 +147,20 @@ export const AttendanceLogModal: React.FC<AttendanceLogModalProps> = ({
 
   const totalOutingsMins = getTotalOutingsMinutes(outings);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
-    try {
-      const record: AttendanceRecord = {
-        dateId,
-        status,
-        ...(needsLeaveCategory ? { leaveCategory } : {}),
-        inTime: isOffDay ? '' : inTime,
-        outTime: isOffDay ? '' : outTime,
-        outings,
-        notes: notes.trim(),
-        updatedAt: Date.now(),
-      };
-      await onSave(record);
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+    const record: AttendanceRecord = {
+      dateId,
+      status,
+      ...(needsLeaveCategory ? { leaveCategory } : {}),
+      inTime: isOffDay ? '' : inTime,
+      outTime: isOffDay ? '' : outTime,
+      outings,
+      notes: notes.trim(),
+      updatedAt: Date.now(),
+    };
+    onSave(record);
+    onClose();
   };
 
   return (
@@ -398,8 +392,8 @@ export const AttendanceLogModal: React.FC<AttendanceLogModalProps> = ({
             {existingRecord && onDelete ? (
               <button
                 type="button"
-                onClick={async () => {
-                  await onDelete(existingRecord.dateId);
+                onClick={() => {
+                  onDelete(existingRecord.dateId);
                   onClose();
                 }}
                 className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10"
@@ -421,10 +415,9 @@ export const AttendanceLogModal: React.FC<AttendanceLogModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn disabled:opacity-60"
+                className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn"
               >
-                {saving ? 'Saving...' : 'Save Log'}
+                Save Log
               </button>
             </div>
           </div>

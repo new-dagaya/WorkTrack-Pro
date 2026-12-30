@@ -64,6 +64,7 @@ export interface MonthlyStats {
   monthLabel: string;
   workingDays: number;
   presentDays: number;
+  lateDays: number;
   halfDays: number;
   shortLeaveCount: number;
   fullLeaveDays: number;
