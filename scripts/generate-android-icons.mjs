@@ -184,10 +184,9 @@ function compositeOver(dstR, dstG, dstB, dstA, srcR, srcG, srcB, srcA) {
  * Renders the exact in-app WorkTrackLogo SVG graphic at `size x size`.
  * mode: 'square' | 'round' | 'foreground'
  */
-function renderIconRgba(size, mode) {
+function renderIconRgba(size, mode, scale = 1.0) {
   const rgba = Buffer.alloc(size * size * 4);
-  const scale = mode === 'foreground' ? 1.0 : 1.0;
-  const aa = (64 / size) * 0.8;
+  const aa = (64 / size) * 0.8 / scale;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -261,9 +260,9 @@ function renderIconRgba(size, mode) {
   return encodePngRgba(size, size, rgba);
 }
 
-function writePng(filePath, size, mode) {
+function writePng(filePath, size, mode, scale = 1.0) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const pngBuffer = renderIconRgba(size, mode);
+  const pngBuffer = renderIconRgba(size, mode, scale);
   fs.writeFileSync(filePath, pngBuffer);
 }
 
@@ -296,7 +295,7 @@ function main() {
     const mipDir = path.join(ANDROID_RES_DIR, d.dir);
     writePng(path.join(mipDir, 'ic_launcher.png'), d.launcher, 'square');
     writePng(path.join(mipDir, 'ic_launcher_round.png'), d.launcher, 'round');
-    writePng(path.join(mipDir, 'ic_launcher_foreground.png'), d.foreground, 'foreground');
+    writePng(path.join(mipDir, 'ic_launcher_foreground.png'), d.foreground, 'foreground', 0.60);
   }
 
   // 3. Adaptive icon XML & #050807 background color

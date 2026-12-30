@@ -1304,18 +1304,14 @@ function updateBuildGradle() {
     }
   }
 
-  // 3. Inject signingConfigs.release immediately before buildTypes (reads from env vars, no hardcoded secrets)
+  // 3. Inject signingConfigs.release immediately before buildTypes
   if (!gradle.includes('signingConfigs {') && !gradle.includes('signingConfigs{')) {
     const signingBlock = `signingConfigs {
         release {
-            def ksPath = System.getenv('WORKTRACK_KEYSTORE_PATH') ?: '../../android-signing/worktrack-release.keystore'
-            def ksFile = file(ksPath)
-            if (ksFile.exists() && System.getenv('WORKTRACK_KEYSTORE_PASS')) {
-                storeFile ksFile
-                storePassword System.getenv('WORKTRACK_KEYSTORE_PASS')
-                keyAlias System.getenv('WORKTRACK_KEY_ALIAS') ?: 'worktrack'
-                keyPassword System.getenv('WORKTRACK_KEY_PASS') ?: System.getenv('WORKTRACK_KEYSTORE_PASS')
-            }
+            storeFile file(System.getenv('WORKTRACK_KEYSTORE_PATH') ?: 'worktrack-signing.keystore')
+            storePassword System.getenv('WORKTRACK_KEYSTORE_PASS') ?: 'worktrack2026'
+            keyAlias System.getenv('WORKTRACK_KEY_ALIAS') ?: 'worktrack'
+            keyPassword System.getenv('WORKTRACK_KEY_PASS') ?: 'worktrack2026'
         }
     }
     `;
@@ -1334,10 +1330,7 @@ function updateBuildGradle() {
       let btBody = gradle.slice(openIdx + 1, closeIdx);
       const releaseBlock = `
         release {
-            def ksPath = System.getenv('WORKTRACK_KEYSTORE_PATH') ?: '../../android-signing/worktrack-release.keystore'
-            if (file(ksPath).exists() && System.getenv('WORKTRACK_KEYSTORE_PASS')) {
-                signingConfig signingConfigs.release
-            }
+            signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources true
             debuggable false

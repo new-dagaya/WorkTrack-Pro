@@ -87,52 +87,10 @@ jobs:
             fi
           fi
 
-      - name: Prepare persistent release keystore
-        id: keystore
-        env:
-          WORKTRACK_KEYSTORE_B64: ${{ secrets.WORKTRACK_KEYSTORE_B64 }}
-          WORKTRACK_KEYSTORE_PASS: ${{ secrets.WORKTRACK_KEYSTORE_PASS }}
-          WORKTRACK_KEY_ALIAS: ${{ secrets.WORKTRACK_KEY_ALIAS }}
-          WORKTRACK_KEY_PASS: ${{ secrets.WORKTRACK_KEY_PASS }}
-        run: |
-          mkdir -p android-signing
-          KS_FILE="android-signing/worktrack-release.keystore"
-          ALIAS="${WORKTRACK_KEY_ALIAS:-worktrack}"
-          echo "WORKTRACK_KEYSTORE_PATH=$(pwd)/$KS_FILE" >> "$GITHUB_ENV"
-          echo "WORKTRACK_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-
-          if [ -n "$WORKTRACK_KEYSTORE_B64" ]; then
-            echo "$WORKTRACK_KEYSTORE_B64" | base64 -d > "$KS_FILE"
-            echo "Using release keystore from WORKTRACK_KEYSTORE_B64 secret."
-          elif [ -f "$KS_FILE" ]; then
-            echo "Using committed release keystore at $KS_FILE."
-          else
-            if [ -z "$WORKTRACK_KEYSTORE_PASS" ]; then
-              GEN_PASS="$(openssl rand -base64 24)"
-              echo "::add-mask::$GEN_PASS"
-              echo "WORKTRACK_KEYSTORE_PASS=$GEN_PASS" >> "$GITHUB_ENV"
-              echo "WORKTRACK_KEY_PASS=$GEN_PASS" >> "$GITHUB_ENV"
-              WORKTRACK_KEYSTORE_PASS="$GEN_PASS"
-              echo "::warning::Generated a one-time release keystore password. Save WORKTRACK_KEYSTORE_B64, WORKTRACK_KEYSTORE_PASS, WORKTRACK_KEY_ALIAS, and WORKTRACK_KEY_PASS as GitHub Secrets so OTA updates keep the same signature."
-            fi
-            keytool -genkeypair -v \
-              -keystore "$KS_FILE" \
-              -alias "$ALIAS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$WORKTRACK_KEYSTORE_PASS" \
-              -keypass "${WORKTRACK_KEY_PASS:-$WORKTRACK_KEYSTORE_PASS}" \
-              -dname "CN=WorkTrack, OU=Mobile, O=WorkTrack, L=Colombo, S=WP, C=LK"
-            echo "Generated release keystore at $KS_FILE."
-          fi
-
       - name: Configure Android widget, OTA updater, signing & R8 shrinking
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           APP_VERSION_CODE: ${{ steps.version.outputs.code }}
-          WORKTRACK_KEYSTORE_PASS: ${{ env.WORKTRACK_KEYSTORE_PASS || secrets.WORKTRACK_KEYSTORE_PASS }}
-          WORKTRACK_KEY_PASS: ${{ env.WORKTRACK_KEY_PASS || secrets.WORKTRACK_KEY_PASS || env.WORKTRACK_KEYSTORE_PASS || secrets.WORKTRACK_KEYSTORE_PASS }}
         run: node scripts/configure-android.js
 
       - name: Generate adaptive Android launcher icons (60% foreground on #050807)
@@ -144,10 +102,16 @@ jobs:
             node scripts/generate-android-icons.mjs
           fi
 
+      - name: Ensure deterministic release keystore
+        env:
+          WORKTRACK_KEYSTORE_B64: ${{ secrets.WORKTRACK_KEYSTORE_B64 }}
+        run: node scripts/ensure-keystore.mjs
+
       - name: Build minified Release APK with Gradle (R8 + ARM64)
         env:
-          WORKTRACK_KEYSTORE_PASS: ${{ env.WORKTRACK_KEYSTORE_PASS || secrets.WORKTRACK_KEYSTORE_PASS }}
-          WORKTRACK_KEY_PASS: ${{ env.WORKTRACK_KEY_PASS || secrets.WORKTRACK_KEY_PASS || env.WORKTRACK_KEYSTORE_PASS || secrets.WORKTRACK_KEYSTORE_PASS }}
+          WORKTRACK_KEYSTORE_PASS: ${{ secrets.WORKTRACK_KEYSTORE_PASS }}
+          WORKTRACK_KEY_ALIAS: ${{ secrets.WORKTRACK_KEY_ALIAS }}
+          WORKTRACK_KEY_PASS: ${{ secrets.WORKTRACK_KEY_PASS }}
         run: |
           cd android
           chmod +x gradlew
