@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_ICON = ROOT / "public" / "icon-512.png"
+SRC_FG_ICON = ROOT / "public" / "icon-foreground-512.png"
 RES_DIR = ROOT / "android" / "app" / "src" / "main" / "res"
 BG_COLOR = (5, 8, 7, 255)  # #050807
 BG_HEX = "#050807"
@@ -74,9 +75,13 @@ def make_round_icon(src: Image.Image, size: int) -> Image.Image:
 
 
 def make_adaptive_foreground(src: Image.Image, size: int) -> Image.Image:
-    # Adaptive icon safe zone: scale transparent #00ff88 monogram to 60% centered over #050807 background
+    # Adaptive icon safe zone: scale exact transparent logo graphic to 60% centered over #050807 background
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    emblem = extract_clean_monogram(src)
+    emblem = (
+        Image.open(SRC_FG_ICON).convert("RGBA")
+        if SRC_FG_ICON.exists()
+        else extract_clean_monogram(src)
+    )
     inner = max(1, int(round(size * FOREGROUND_SCALE)))
     resized = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
     offset = ((size - inner) // 2, (size - inner) // 2)

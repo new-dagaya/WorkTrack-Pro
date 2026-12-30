@@ -115,77 +115,139 @@ function distArc(px, py, r, startDeg, endDeg) {
  * Renders WorkTrack icon at `size x size`.
  * mode: 'square' | 'round' | 'foreground'
  */
+// Sample cubic Bezier curve into polyline segments in WorkTrackLogo 64x64 viewBox space
+function sampleCubicBezier(p0, p1, p2, p3, steps = 64) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const mt = 1 - t;
+    const x =
+      mt * mt * mt * p0[0] +
+      3 * mt * mt * t * p1[0] +
+      3 * mt * t * t * p2[0] +
+      t * t * t * p3[0];
+    const y =
+      mt * mt * mt * p0[1] +
+      3 * mt * mt * t * p1[1] +
+      3 * mt * t * t * p2[1] +
+      t * t * t * p3[1];
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+// Exact paths from src/components/WorkTrackLogo.tsx (viewBox="0 0 64 64")
+const CLOCK_ARC_POINTS = [
+  ...sampleCubicBezier([15, 21.5], [18.5, 14.8], [25.5, 11], [33, 11], 48),
+  ...sampleCubicBezier([33, 11], [44.5, 11], [53, 19.5], [53, 31], 64).slice(1),
+  ...sampleCubicBezier([53, 31], [53, 35.8], [51.4, 40.3], [48.5, 43.9], 36).slice(1),
+];
+
+const W_POINTS = [
+  [14.5, 23],
+  [19.2, 40.5],
+  [24.5, 27.5],
+  [29.8, 40.5],
+  [34.5, 23],
+];
+
+const T_SEGMENTS = [
+  [37.5, 23.5, 49.5, 23.5],
+  [43.5, 23.5, 43.5, 40.5],
+];
+
+const CHECK_POINTS = [
+  [27.5, 48.5],
+  [32.2, 52.5],
+  [41.5, 44],
+];
+
+function distPolyline(px, py, pts) {
+  let minD = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = distSegment(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+function compositeOver(dstR, dstG, dstB, dstA, srcR, srcG, srcB, srcA) {
+  const outA = srcA + dstA * (1 - srcA);
+  if (outA <= 1e-6) return [0, 0, 0, 0];
+  const outR = (srcR * srcA + dstR * dstA * (1 - srcA)) / outA;
+  const outG = (srcG * srcA + dstG * dstA * (1 - srcA)) / outA;
+  const outB = (srcB * srcA + dstB * dstA * (1 - srcA)) / outA;
+  return [outR, outG, outB, outA];
+}
+
+/**
+ * Renders the exact in-app WorkTrackLogo SVG graphic at `size x size`.
+ * mode: 'square' | 'round' | 'foreground'
+ */
 function renderIconRgba(size, mode) {
   const rgba = Buffer.alloc(size * size * 4);
-  const aa = 1.6 / size; // normalized anti-aliasing width in [-1, 1] space
-  const emblemScale = mode === 'foreground' ? 0.60 : 0.78;
+  const scale = mode === 'foreground' ? 1.0 : 1.0;
+  const aa = (64 / size) * 0.8;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Normalized coordinate in [-1, 1]
-      const nx = ((x + 0.5) / size) * 2 - 1;
-      const ny = ((y + 0.5) / size) * 2 - 1;
-
-      let bgAlpha = 1;
-      if (mode === 'round') {
-        const circSd = Math.hypot(nx, ny) - 0.99;
-        bgAlpha = 1 - smoothstep(-aa, aa, circSd);
-      } else if (mode === 'foreground') {
-        bgAlpha = 0;
-      }
-
-      // Emblem coordinates scaled to [-1, 1]
-      const ex = nx / emblemScale;
-      const ey = ny / emblemScale;
-      const eaa = aa / emblemScale;
-
-      // Bold "W" monogram in Neon Green #00ff88 (clean separation from T)
-      const dW1 = distSegment(ex, ey, -0.68, -0.32, -0.52, 0.20);
-      const dW2 = distSegment(ex, ey, -0.52, 0.20, -0.34, -0.14);
-      const dW3 = distSegment(ex, ey, -0.34, -0.14, -0.16, 0.20);
-      const dW4 = distSegment(ex, ey, -0.16, 0.20, 0.00, -0.32);
-      const wDist = Math.min(dW1, dW2, dW3, dW4);
-      const wAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, wDist);
-
-      // Bold "T" monogram in crisp White #ffffff
-      const dT1 = distSegment(ex, ey, 0.24, -0.32, 0.68, -0.32);
-      const dT2 = distSegment(ex, ey, 0.46, -0.32, 0.46, 0.20);
-      const tDist = Math.min(dT1, dT2);
-      const tAlpha = 1 - smoothstep(0.072 - eaa, 0.072 + eaa, tDist);
-
-      // Clean checkmark curve below "WT" in Neon Green #00ff88
-      const dC1 = distSegment(ex, ey, -0.20, 0.48, -0.02, 0.65);
-      const dC2 = distSegment(ex, ey, -0.02, 0.65, 0.26, 0.36);
-      const cDist = Math.min(dC1, dC2);
-      const cAlpha = 1 - smoothstep(0.062 - eaa, 0.062 + eaa, cDist);
-
-      const greenAlpha = Math.max(wAlpha, cAlpha);
-      const fgAlpha = Math.max(greenAlpha, tAlpha);
+      // Map pixel center to WorkTrackLogo viewBox (0..64, 0..64)
+      const vx = (((x + 0.5) / size) - 0.5) * (64 / scale) + 32;
+      const vy = (((y + 0.5) / size) - 0.5) * (64 / scale) + 32;
 
       let outR = 5;
       let outG = 8;
       let outB = 7;
-      let outA = bgAlpha;
+      let outA = 1;
 
-      if (mode === 'foreground') {
-        if (fgAlpha > 0) {
-          const tRatio = tAlpha / Math.max(fgAlpha, 1e-5);
-          outR = 255 * tRatio;
-          outG = 255;
-          outB = 136 * (1 - tRatio) + 255 * tRatio;
-          outA = fgAlpha;
-        }
-      } else {
-        if (greenAlpha > 0) {
-          outR = outR * (1 - greenAlpha) + 0 * greenAlpha;
-          outG = outG * (1 - greenAlpha) + 255 * greenAlpha;
-          outB = outB * (1 - greenAlpha) + 136 * greenAlpha;
-        }
-        if (tAlpha > 0) {
-          outR = outR * (1 - tAlpha) + 255 * tAlpha;
-          outG = outG * (1 - tAlpha) + 255 * tAlpha;
-          outB = outB * (1 - tAlpha) + 255 * tAlpha;
-        }
+      if (mode === 'round') {
+        const nx = ((x + 0.5) / size) * 2 - 1;
+        const ny = ((y + 0.5) / size) * 2 - 1;
+        const circSd = Math.hypot(nx, ny) - 0.99;
+        outA = 1 - smoothstep(-1.6 / size, 1.6 / size, circSd);
+      } else if (mode === 'foreground') {
+        outR = 0;
+        outG = 0;
+        outB = 0;
+        outA = 0;
+      }
+
+      // 1. Exact clock arc framing the WT monogram (stroke="#00ff88" strokeOpacity="0.45" strokeWidth="2.2")
+      const arcDist = distPolyline(vx, vy, CLOCK_ARC_POINTS);
+      const arcAlpha = (1 - smoothstep(1.1 - aa, 1.1 + aa, arcDist)) * 0.45;
+      if (arcAlpha > 0.001) {
+        [outR, outG, outB, outA] = compositeOver(outR, outG, outB, outA, 0, 255, 136, arcAlpha);
+      }
+
+      // 2. Soft neon emerald drop shadow matching filter="url(#wt-neon)" on W (stdDeviation="1.8")
+      const wDist = distPolyline(vx, vy, W_POINTS);
+      const wCenterDist = Math.max(0, wDist - 1.8);
+      const wGlowAlpha = Math.exp(-(wCenterDist * wCenterDist) / (2 * 2.1 * 2.1)) * 0.34;
+      if (wGlowAlpha > 0.002 && mode !== 'foreground') {
+        [outR, outG, outB, outA] = compositeOver(outR, outG, outB, outA, 0, 255, 136, wGlowAlpha);
+      }
+
+      // 3. Exact stylized W monogram (stroke="#00ff88" strokeWidth="3.6")
+      const wAlpha = 1 - smoothstep(1.8 - aa, 1.8 + aa, wDist);
+      if (wAlpha > 0.001) {
+        [outR, outG, outB, outA] = compositeOver(outR, outG, outB, outA, 0, 255, 136, wAlpha);
+      }
+
+      // 4. Exact stylized T monogram (stroke="#ffffff" strokeWidth="3.6")
+      const tDist = Math.min(
+        distSegment(vx, vy, T_SEGMENTS[0][0], T_SEGMENTS[0][1], T_SEGMENTS[0][2], T_SEGMENTS[0][3]),
+        distSegment(vx, vy, T_SEGMENTS[1][0], T_SEGMENTS[1][1], T_SEGMENTS[1][2], T_SEGMENTS[1][3])
+      );
+      const tAlpha = 1 - smoothstep(1.8 - aa, 1.8 + aa, tDist);
+      if (tAlpha > 0.001) {
+        [outR, outG, outB, outA] = compositeOver(outR, outG, outB, outA, 255, 255, 255, tAlpha);
+      }
+
+      // 5. Exact clock-checkmark tick (stroke="#00ff88" strokeWidth="3.0")
+      const cDist = distPolyline(vx, vy, CHECK_POINTS);
+      const cAlpha = 1 - smoothstep(1.5 - aa, 1.5 + aa, cDist);
+      if (cAlpha > 0.001) {
+        [outR, outG, outB, outA] = compositeOver(outR, outG, outB, outA, 0, 255, 136, cAlpha);
       }
 
       const idx = (y * size + x) * 4;
@@ -206,14 +268,15 @@ function writePng(filePath, size, mode) {
 }
 
 function main() {
-  console.log('Generating WorkTrack Neon Green icons...');
+  console.log('Generating WorkTrack Neon Green icons from exact WorkTrackLogo SVG...');
 
   // 1. High-resolution 512x512 master assets
   const publicDir = path.join(ROOT, 'public');
   writePng(path.join(ASSETS_DIR, 'icon.png'), 512, 'square');
   writePng(path.join(ASSETS_DIR, 'icon-foreground.png'), 512, 'foreground');
   writePng(path.join(publicDir, 'icon-512.png'), 512, 'square');
-  console.log('Generated assets/icon.png, assets/icon-foreground.png, and public/icon-512.png (512x512)');
+  writePng(path.join(publicDir, 'icon-foreground-512.png'), 512, 'foreground');
+  console.log('Generated assets/icon.png, assets/icon-foreground.png, public/icon-512.png, and public/icon-foreground-512.png (512x512)');
 
   // 2. Android mipmaps (if android directory exists)
   if (!fs.existsSync(ANDROID_RES_DIR)) {
