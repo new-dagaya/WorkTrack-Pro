@@ -1234,7 +1234,8 @@ function updateAndroidManifest() {
     );
   }
 
-  // Ensure internal components (FileProvider or any other non-allowlisted receiver/activity/service) stay exported="false"
+  // Ensure internal components (FileProvider or any other non-allowlisted receiver/activity) stay exported="false"
+  // and allowlisted launcher/widget components stay exported="true" regardless of attribute order.
   manifest = manifest.replace(
     /(<provider\b[^>]*android:exported=")[^"]*"/gs,
     '$1false"'
@@ -1244,11 +1245,11 @@ function updateAndroidManifest() {
       tag.includes('MainActivity') ||
       tag.includes('.WorkTrackQuickWidget') ||
       tag.includes('.QuickLogWidgetActivity');
-    if (isAllowlisted) return tag;
+    const targetValue = isAllowlisted ? 'true' : 'false';
     if (/android:exported="[^"]*"/.test(tag)) {
-      return tag.replace(/android:exported="[^"]*"/, 'android:exported="false"');
+      return tag.replace(/android:exported="[^"]*"/, `android:exported="${targetValue}"`);
     }
-    return tag.replace(/\/?>/, (end) => ` android:exported="false"${end}`);
+    return tag.replace(/\/?>/, (end) => ` android:exported="${targetValue}"${end}`);
   });
 
   fs.writeFileSync(MANIFEST_PATH, manifest, 'utf8');

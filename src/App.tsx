@@ -389,51 +389,60 @@ function WorkTrackApp() {
     });
   };
 
-  // Two-way widget sync: push today's status whenever activeJob or today's record changes
-  useEffect(() => {
-    if (!activeJob) return;
-    const todayRec = activeRecordsMap[getTodayDateId()] || null;
-    syncTodayToWidget(todayRec, activeJob);
-  }, [activeJob, activeRecordsMap]);
-
-  // Two-way widget sync: drain logs queued from QuickLogWidgetActivity on startup & resume
+  // Two-way widget sync: drain logs queued from QuickLogWidgetActivity FIRST, then push current today status
   useEffect(() => {
     if (!activeJob) return;
     let cancelled = false;
 
-    const applyPendingWidgetLogs = async () => {
+    const syncFromWidgetThenPush = async () => {
       const pending = await drainPendingWidgetLogs();
-      if (cancelled || pending.length === 0) return;
+      if (cancelled) return;
 
-      for (const item of pending) {
-        const existing = activeRecordsMap[item.dateId];
-        const nextStatus = normalizeWidgetStatus(item.status);
-        const isOffDay =
-          nextStatus === AttendanceStatus.FULL_DAY_LEAVE ||
-          nextStatus === AttendanceStatus.HOLIDAY;
-        const merged: AttendanceRecord = {
-          dateId: item.dateId,
-          status: nextStatus,
-          ...(existing?.leaveCategory ? { leaveCategory: existing.leaveCategory } : {}),
-          inTime: isOffDay ? '' : item.inTime || existing?.inTime || '',
-          outTime: isOffDay ? '' : item.outTime || existing?.outTime || '',
-          outings: existing?.outings || [],
-          notes: existing?.notes || '',
-          updatedAt: item.updatedAt || Date.now(),
-        };
-        handleSaveRecord(merged);
+      if (pending.length > 0) {
+        const latestByDate: Record<string, AttendanceRecord> = { ...activeRecordsMap };
+        const todayId = getTodayDateId();
+        let todayUpdated = false;
+
+        for (const item of pending) {
+          const existing = latestByDate[item.dateId];
+          const nextStatus = normalizeWidgetStatus(item.status);
+          const isOffDay =
+            nextStatus === AttendanceStatus.FULL_DAY_LEAVE ||
+            nextStatus === AttendanceStatus.HOLIDAY;
+          const merged: AttendanceRecord = {
+            dateId: item.dateId,
+            status: nextStatus,
+            ...(existing?.leaveCategory ? { leaveCategory: existing.leaveCategory } : {}),
+            inTime: item.inTime || (isOffDay ? '' : existing?.inTime || ''),
+            outTime: item.outTime || (isOffDay ? '' : existing?.outTime || ''),
+            outings: existing?.outings || [],
+            notes: existing?.notes || '',
+            updatedAt: item.updatedAt || Date.now(),
+          };
+          latestByDate[item.dateId] = merged;
+          if (item.dateId === todayId) todayUpdated = true;
+          handleSaveRecord(merged);
+        }
+
+        if (!todayUpdated) {
+          syncTodayToWidget(latestByDate[todayId] || null, activeJob);
+        }
+        return;
       }
+
+      const todayRec = activeRecordsMap[getTodayDateId()] || null;
+      syncTodayToWidget(todayRec, activeJob);
     };
 
-    applyPendingWidgetLogs();
+    syncFromWidgetThenPush();
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        applyPendingWidgetLogs();
+        syncFromWidgetThenPush();
       }
     };
     const onFocus = () => {
-      applyPendingWidgetLogs();
+      syncFromWidgetThenPush();
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
