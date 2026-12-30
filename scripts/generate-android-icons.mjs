@@ -118,7 +118,7 @@ function distArc(px, py, r, startDeg, endDeg) {
 function renderIconRgba(size, mode) {
   const rgba = Buffer.alloc(size * size * 4);
   const aa = 1.6 / size; // normalized anti-aliasing width in [-1, 1] space
-  const emblemScale = mode === 'foreground' ? 0.62 : 0.88;
+  const emblemScale = mode === 'foreground' ? 0.60 : 0.88;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -257,9 +257,11 @@ function main() {
   console.log('Generating WorkTrack Neon Green icons...');
 
   // 1. High-resolution 512x512 master assets
+  const publicDir = path.join(ROOT, 'public');
   writePng(path.join(ASSETS_DIR, 'icon.png'), 512, 'square');
   writePng(path.join(ASSETS_DIR, 'icon-foreground.png'), 512, 'foreground');
-  console.log('Generated assets/icon.png and assets/icon-foreground.png (512x512)');
+  writePng(path.join(publicDir, 'icon-512.png'), 512, 'square');
+  console.log('Generated assets/icon.png, assets/icon-foreground.png, and public/icon-512.png (512x512)');
 
   // 2. Android mipmaps (if android directory exists)
   if (!fs.existsSync(ANDROID_RES_DIR)) {
