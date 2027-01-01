@@ -44,7 +44,7 @@ import { AttendanceTab } from './components/AttendanceTab';
 import { JobProfileModal } from './components/JobProfileModal';
 import { AttendanceLogModal } from './components/AttendanceLogModal';
 import { SettingsModal } from './components/SettingsModal';
-import { cleanupCachedApks, DEFAULT_GITHUB_REPO } from './lib/apkUpdater';
+import { DEFAULT_GITHUB_REPO } from './lib/apkUpdater';
 import {
   drainPendingWidgetLogs,
   normalizeWidgetStatus,
@@ -198,9 +198,8 @@ function WorkTrackApp() {
     }
   }, [theme]);
 
-  // Clean up any leftover cached update APKs and silently sync future Sri Lanka holidays on startup
+  // Silently sync future Sri Lanka holidays on startup
   useEffect(() => {
-    cleanupCachedApks();
     syncSriLankaHolidays();
   }, []);
 
