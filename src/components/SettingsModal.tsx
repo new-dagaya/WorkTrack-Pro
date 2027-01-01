@@ -302,7 +302,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={onToggleTheme}
-                className="min-h-[40px] px-4 rounded-xl text-xs font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] whitespace-nowrap"
+                className="min-h-[40px] px-4 rounded-xl text-xs bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 {theme === 'dark' ? 'Use Light' : 'Use Dark'}
               </button>
@@ -454,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleDownloadAndInstall}
-                      className="w-full min-h-[44px] px-4 rounded-xl inline-flex items-center justify-center gap-2 font-bold text-xs bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 active:scale-[0.99] transition-all"
+                      className="w-full min-h-[44px] px-4 rounded-xl inline-flex items-center justify-center gap-2 text-xs bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.99] transition-all"
                     >
                       <Download className="w-4 h-4" />
                       <span>

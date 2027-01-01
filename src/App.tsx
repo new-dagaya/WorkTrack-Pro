@@ -48,8 +48,10 @@ import { cleanupCachedApks, DEFAULT_GITHUB_REPO } from './lib/apkUpdater';
 import {
   drainPendingWidgetLogs,
   normalizeWidgetStatus,
+  syncCalendarToWidget,
   syncTodayToWidget,
 } from './lib/widgetBridge';
+import { HOLIDAYS_UPDATED_EVENT, syncSriLankaHolidays } from './data/sriLankaHolidays';
 import { WorkTrackLogo } from './components/WorkTrackLogo';
 
 const THEME_STORAGE_KEY = 'worktrack_theme';
@@ -98,7 +100,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
             <button
               type="button"
               onClick={this.handleReload}
-              className="w-full min-h-[48px] px-5 rounded-xl inline-flex items-center justify-center gap-2 text-sm font-bold bg-[#00ff88] text-[#04120b] hover:opacity-95 transition-opacity"
+              className="w-full min-h-[48px] px-5 rounded-xl inline-flex items-center justify-center gap-2 text-sm bg-[#00ff88]/15 hover:bg-[#00ff88]/25 border border-[#00ff88] text-[#00ff88] font-semibold shadow-[0_0_16px_rgba(0,255,136,0.32)] transition-all"
             >
               <RotateCcw className="w-4 h-4" />
               <span>Reload App</span>
@@ -196,9 +198,10 @@ function WorkTrackApp() {
     }
   }, [theme]);
 
-  // Clean up any leftover cached update APKs on app startup (Android native)
+  // Clean up any leftover cached update APKs and silently sync future Sri Lanka holidays on startup
   useEffect(() => {
     cleanupCachedApks();
+    syncSriLankaHolidays();
   }, []);
 
   // Listen to Firebase Auth state
@@ -432,6 +435,7 @@ function WorkTrackApp() {
 
       const todayRec = activeRecordsMap[getTodayDateId()] || null;
       syncTodayToWidget(todayRec, activeJob);
+      syncCalendarToWidget(activeRecordsMap, activeJob);
     };
 
     syncFromWidgetThenPush();
@@ -444,12 +448,17 @@ function WorkTrackApp() {
     const onFocus = () => {
       syncFromWidgetThenPush();
     };
+    const onHolidaysUpdated = () => {
+      syncCalendarToWidget(activeRecordsMap, activeJob);
+    };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
+    window.addEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
     };
   }, [activeJob, activeRecordsMap, handleSaveRecord]);
 
@@ -619,7 +628,7 @@ function WorkTrackApp() {
                 setEditingJob(null);
                 setJobModalOpen(true);
               }}
-              className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-xs bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               <span>New Job</span>
@@ -649,7 +658,7 @@ function WorkTrackApp() {
                 setEditingJob(null);
                 setJobModalOpen(true);
               }}
-              className="mt-5 min-h-[48px] px-6 rounded-xl inline-flex items-center gap-2 text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn"
+              className="mt-5 min-h-[48px] px-6 rounded-xl inline-flex items-center gap-2 text-sm bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all"
             >
               <Plus className="w-4 h-4" />
               <span>Create Job Profile</span>

@@ -1,0 +1,45 @@
+name: Update Sri Lanka Holidays
+
+on:
+  schedule:
+    - cron: '0 2 1,15 12 *'
+  workflow_dispatch:
+    inputs:
+      year:
+        description: 'Optional target year to fetch (defaults to next year)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  update-holidays:
+    name: Fetch & Update public/sl-holidays.json
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Fetch upcoming Sri Lanka holidays
+        env:
+          TARGET_YEAR: ${{ inputs.year }}
+        run: node scripts/fetch-sl-holidays.mjs
+
+      - name: Commit updated sl-holidays.json if changed
+        run: |
+          if git diff --quiet public/sl-holidays.json; then
+            echo "No changes to public/sl-holidays.json."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/sl-holidays.json
+          git commit -m "chore(holidays): auto-update Sri Lanka holidays [skip ci]"
+          git push

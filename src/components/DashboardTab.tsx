@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarCheck,
   ChevronLeft,
@@ -9,7 +9,7 @@ import {
   LogOut,
   Timer,
 } from 'lucide-react';
-import { AttendanceRecord, JobProfile } from '../types';
+import { AttendanceRecord, AttendanceStatus, JobProfile } from '../types';
 import {
   calculateAnnualQuotaUsage,
   calculateMonthlyStats,
@@ -17,7 +17,6 @@ import {
   formatMonthLabel,
   formatShortMonthLabel,
   formatTime12h,
-  getCalendarDotColor,
   getCurrentTimeHHMM,
   getRecentMonthKeys,
   getTodayDateId,
@@ -26,6 +25,12 @@ import {
   parseTimeToMinutes,
   shiftMonthKey,
 } from '../lib/calculations';
+import {
+  getSriLankaHoliday,
+  HOLIDAYS_UPDATED_EVENT,
+  syncSriLankaHolidays,
+} from '../data/sriLankaHolidays';
+import { DayDetailsModal } from './DayDetailsModal';
 
 interface DashboardTabProps {
   job: JobProfile;
@@ -37,7 +42,7 @@ interface DashboardTabProps {
   onQuickClockOut: () => Promise<void> | void;
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   job,
@@ -50,6 +55,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 }) => {
   const [chartMetric, setChartMetric] = useState<'days' | 'hours'>('days');
   const [activeTrendIndex, setActiveTrendIndex] = useState<number>(5);
+  const [selectedDetailDateId, setSelectedDetailDateId] = useState<string | null>(null);
+  const [holidayVersion, setHolidayVersion] = useState<number>(0);
 
   const todayId = getTodayDateId();
   const todayRecord = recordsMap[todayId];
@@ -61,6 +68,19 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   );
 
   const selectedYear = Number(selectedMonthKey.split('-')[0]) || new Date().getFullYear();
+
+  useEffect(() => {
+    const onHolidaysUpdated = () => setHolidayVersion((v) => v + 1);
+    window.addEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
+    return () => window.removeEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (selectedYear >= new Date().getFullYear()) {
+      syncSriLankaHolidays([selectedYear]);
+    }
+  }, [selectedYear]);
+
   const annualUsage = useMemo(
     () => calculateAnnualQuotaUsage(recordsMap, selectedYear),
     [recordsMap, selectedYear]
@@ -83,20 +103,23 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     return Math.max(...trendSeries.map((s) => s.workingDays), 24);
   }, [trendSeries, chartMetric]);
 
-  // Calendar grid generation for selectedMonthKey
+  // Calendar grid generation for selectedMonthKey (Sri Lankan week layout: Mon to Sun)
   const calendarCells = useMemo(() => {
     const [y, m] = selectedMonthKey.split('-').map(Number);
-    const firstDayDow = new Date(y, (m || 1) - 1, 1).getDay();
+    const firstDayDow = new Date(y, (m || 1) - 1, 1).getDay(); // 0=Sun..6=Sat
+    const mondayOffset = (firstDayDow + 6) % 7; // 0=Mon..6=Sun
     const totalDays = new Date(y, m || 1, 0).getDate();
 
-    const cells: Array<{ day: number | null; dateId: string | null }> = [];
-    for (let i = 0; i < firstDayDow; i++) {
-      cells.push({ day: null, dateId: null });
+    const cells: Array<{ day: number | null; dateId: string | null; isSunday: boolean }> = [];
+    for (let i = 0; i < mondayOffset; i++) {
+      cells.push({ day: null, dateId: null, isSunday: false });
     }
     for (let d = 1; d <= totalDays; d++) {
+      const colIndex = (mondayOffset + d - 1) % 7;
       cells.push({
         day: d,
         dateId: `${selectedMonthKey}-${pad2(d)}`,
+        isSunday: colIndex === 6,
       });
     }
     return cells;
@@ -130,7 +153,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Top Grid: Attendance Calendar (very top) + Quick Clock In/Out */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* TOP ATTENDANCE CALENDAR */}
-        <section className="lg:col-span-7 glass-card rounded-3xl p-4 sm:p-5">
+        <section className="lg:col-span-7 rounded-3xl p-4 sm:p-5 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/90 via-white/90 to-[#e3f9ed]/90 dark:from-[#081710]/90 dark:via-[#06110c]/90 dark:to-[#091a12]/90 border border-[#00c96b]/35 dark:border-[#00ff88]/25 shadow-[0_8px_24px_rgba(0,201,107,0.10)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.12)]">
           <div className="flex items-center justify-between gap-2 mb-4">
             <button
               type="button"
@@ -155,20 +178,24 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </button>
           </div>
 
-          {/* 7-column Day Headers */}
+          {/* 7-column Day Headers (Mon -> Sun, with Red Sunday) */}
           <div className="grid grid-cols-7 gap-1 mb-1.5">
             {WEEKDAYS.map((day) => (
               <div
                 key={day}
-                className="text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400 py-1"
+                className={`text-center text-[11px] font-semibold py-1 ${
+                  day === 'Sun'
+                    ? 'text-[#ef4444]'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
               >
                 {day}
               </div>
             ))}
           </div>
 
-          {/* 7-column Date Grid — Strictly ONLY date number + single centered dot underneath */}
-          <div key={selectedMonthKey} className="grid grid-cols-7 gap-1 sm:gap-1.5">
+          {/* 7-column Date Grid — Date number + horizontal multi-dot status row underneath */}
+          <div key={`${selectedMonthKey}-${holidayVersion}`} className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.day || !cell.dateId) {
                 return <div key={`empty-${idx}`} className="h-11 sm:h-12" />;
@@ -176,39 +203,72 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
               const rec = recordsMap[cell.dateId];
               const isLateDay = isRecordLate(rec, job);
-              const dotColor = getCalendarDotColor(rec?.status, isLateDay);
+              const holiday = getSriLankaHoliday(cell.dateId);
               const isToday = cell.dateId === todayId;
               const dotDelayMs = Math.min((cell.day - 1) * 14, 340);
+
+              const statusDots: string[] = [];
+              if (holiday || rec?.status === AttendanceStatus.HOLIDAY) {
+                statusDots.push('#a855f7'); // Purple: Holiday
+              }
+              if (rec?.status === AttendanceStatus.PRESENT) {
+                statusDots.push('#00ff88'); // Neon Green: Present
+                if (isLateDay) {
+                  statusDots.push('#06b6d4'); // Electric Cyan: Late
+                }
+              } else if (rec?.status === AttendanceStatus.SHORT_LEAVE) {
+                statusDots.push('#00ff88'); // Worked shift
+                statusDots.push('#ffaa00'); // Amber: Short Leave
+              } else if (
+                rec?.status === AttendanceStatus.HALF_DAY_MORNING ||
+                rec?.status === AttendanceStatus.HALF_DAY_EVENING
+              ) {
+                statusDots.push('#ffaa00'); // Amber: Half Day
+              } else if (rec?.status === AttendanceStatus.FULL_DAY_LEAVE) {
+                statusDots.push('#ff4444'); // Red: Full Day Leave
+              }
+
+              const cellSurfaceClass = isToday
+                ? holiday
+                  ? 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#a855f7]'
+                  : 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#00b862] dark:ring-[#00ff88]'
+                : holiday
+                ? 'bg-[#a855f7]/10 dark:bg-[#a855f7]/12 ring-1 ring-[#a855f7]/45 hover:bg-[#a855f7]/18'
+                : 'hover:bg-slate-900/5 dark:hover:bg-white/5';
+
+              const dateNumberClass = cell.isSunday
+                ? 'text-[#ef4444] font-bold'
+                : isToday
+                ? 'text-[#008f4c] dark:text-[#00ff88] font-bold'
+                : 'text-slate-800 dark:text-slate-100';
 
               return (
                 <button
                   key={cell.dateId}
                   type="button"
-                  onClick={() => onOpenDateLog(cell.dateId!)}
-                  aria-label={`Open attendance log for ${cell.dateId}${isLateDay ? ' (Late)' : ''}`}
-                  className={`group h-11 sm:h-12 rounded-xl flex flex-col items-center justify-center gap-1 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 ${
-                    isToday
-                      ? 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#00b862] dark:ring-[#00ff88]'
-                      : 'hover:bg-slate-900/5 dark:hover:bg-white/5'
-                  }`}
+                  onClick={() => setSelectedDetailDateId(cell.dateId!)}
+                  title={holiday ? holiday.name : undefined}
+                  aria-label={`View details for ${cell.dateId}${holiday ? ` (${holiday.name})` : ''}${isLateDay ? ' (Late)' : ''}`}
+                  className={`group h-11 sm:h-12 rounded-xl flex flex-col items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 ${cellSurfaceClass}`}
                 >
                   <span
-                    className={`text-xs sm:text-sm font-semibold font-mono-tabular leading-none transition-transform duration-150 group-hover:scale-105 ${
-                      isToday
-                        ? 'text-[#008f4c] dark:text-[#00ff88] font-bold'
-                        : 'text-slate-800 dark:text-slate-100'
-                    }`}
+                    className={`text-xs sm:text-sm font-semibold font-mono-tabular leading-none transition-transform duration-150 group-hover:scale-105 ${dateNumberClass}`}
                   >
                     {cell.day}
                   </span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${dotColor ? 'wt-calendar-dot' : ''}`}
-                    style={{
-                      backgroundColor: dotColor ?? 'transparent',
-                      boxShadow: dotColor ? `0 0 6px ${dotColor}` : 'none',
-                      animationDelay: dotColor ? `${dotDelayMs}ms` : undefined,
-                    }}
-                  />
+                  <div className="flex items-center justify-center gap-0.5 mt-0.5 h-1.5">
+                    {statusDots.map((color, dotIdx) => (
+                      <span
+                        key={`${color}-${dotIdx}`}
+                        className="w-1.5 h-1.5 rounded-full wt-calendar-dot"
+                        style={{
+                          backgroundColor: color,
+                          boxShadow: `0 0 5px ${color}`,
+                          animationDelay: `${dotDelayMs + dotIdx * 40}ms`,
+                        }}
+                      />
+                    ))}
+                  </div>
                 </button>
               );
             })}
@@ -240,7 +300,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </section>
 
         {/* QUICK CLOCK IN / CLOCK OUT CARD */}
-        <section className="lg:col-span-5 glass-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+        <section className="lg:col-span-5 rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
           <div>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
@@ -296,7 +356,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <button
               type="button"
               onClick={onQuickClockIn}
-              className="min-h-[48px] px-3 rounded-2xl flex items-center justify-center gap-2 font-bold text-sm bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
+              className="min-h-[48px] px-3 rounded-2xl flex items-center justify-center gap-2 text-sm bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <LogIn className="w-4 h-4 shrink-0" />
               <span>Clock In Now</span>
@@ -324,7 +384,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
       {/* MONTHLY SUMMARY CARDS */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-        <div className="glass-card wt-summary-card wt-delay-0 rounded-2xl p-4">
+        <div className="wt-summary-card wt-delay-0 rounded-2xl p-4 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Working Days</span>
             <CalendarCheck className="w-4 h-4 text-[#00b862] dark:text-[#00ff88] wt-summary-icon" />
@@ -339,7 +399,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
-        <div className="glass-card wt-summary-card wt-delay-1 rounded-2xl p-4">
+        <div className="wt-summary-card wt-delay-1 rounded-2xl p-4 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Leaves Taken</span>
             <Clock className="w-4 h-4 text-amber-500 wt-summary-icon" />
@@ -352,7 +412,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
-        <div className="glass-card wt-summary-card wt-delay-2 rounded-2xl p-4">
+        <div className="wt-summary-card wt-delay-2 rounded-2xl p-4 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Total Outings</span>
             <Timer className="w-4 h-4 text-sky-500 dark:text-sky-400 wt-summary-icon" />
@@ -365,7 +425,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
-        <div className="glass-card wt-summary-card wt-delay-3 rounded-2xl p-4">
+        <div className="wt-summary-card wt-delay-3 rounded-2xl p-4 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Total Worked Hours</span>
             <Hourglass className="w-4 h-4 text-[#00b862] dark:text-[#00ff88] wt-summary-icon" />
@@ -380,7 +440,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       </section>
 
       {/* 6-MONTH ATTENDANCE & WORKED HOURS TREND CHART (PURE SVG/CSS) */}
-      <section className="glass-card rounded-3xl p-4 sm:p-6">
+      <section className="rounded-3xl p-4 sm:p-6 backdrop-blur-xl bg-gradient-to-br from-[#e8fbf1]/85 via-white/88 to-[#e3f9ed]/85 dark:from-[#081710]/85 dark:via-[#06110c]/88 dark:to-[#091a12]/85 border border-[#00c96b]/25 dark:border-[#00ff88]/20 shadow-[0_8px_24px_rgba(0,201,107,0.08)] dark:shadow-[0_8px_24px_rgba(0,255,136,0.10)]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
@@ -500,6 +560,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
       </section>
+
+      <DayDetailsModal
+        dateId={selectedDetailDateId}
+        record={selectedDetailDateId ? recordsMap[selectedDetailDateId] || null : null}
+        job={job}
+        onClose={() => setSelectedDetailDateId(null)}
+        onEditLog={onOpenDateLog}
+      />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { AttendanceRecord, AttendanceStatus, JobProfile } from '../types';
 import { getTodayDateId, isRecordLate } from './calculations';
+import { getAllSriLankaHolidayDates } from '../data/sriLankaHolidays';
 
 export interface PendingWidgetLog {
   dateId: string;
@@ -20,6 +21,11 @@ interface WorkTrackWidgetPluginInterface {
     outTime: string;
     shiftInTime: string;
     shiftOutTime: string;
+    companyName: string;
+  }): Promise<void>;
+  syncCalendarRecords(options: {
+    recordsJson: string;
+    holidaysJson: string;
     companyName: string;
   }): Promise<void>;
   drainPendingLogs(): Promise<{ logs: PendingWidgetLog[] }>;
@@ -49,6 +55,37 @@ export async function syncTodayToWidget(
     });
   } catch {
     // Widget sync is best-effort
+  }
+}
+
+export async function syncCalendarToWidget(
+  recordsMap: Record<string, AttendanceRecord>,
+  job: JobProfile | null
+): Promise<void> {
+  if (!isNativeAndroid() || !job) return;
+  try {
+    const currentYear = new Date().getFullYear();
+    const minYear = currentYear - 1;
+    const maxYear = currentYear + 1;
+    const compact: Record<string, { status: string; isLate: boolean }> = {};
+
+    for (const [dateId, rec] of Object.entries(recordsMap)) {
+      const year = Number(dateId.slice(0, 4));
+      if (year >= minYear && year <= maxYear && rec?.status) {
+        compact[dateId] = {
+          status: rec.status,
+          isLate: isRecordLate(rec, job),
+        };
+      }
+    }
+
+    await WorkTrackWidget.syncCalendarRecords({
+      recordsJson: JSON.stringify(compact),
+      holidaysJson: JSON.stringify(getAllSriLankaHolidayDates()),
+      companyName: job.companyName || 'WorkTrack',
+    });
+  } catch {
+    // Calendar widget sync is best-effort
   }
 }
 

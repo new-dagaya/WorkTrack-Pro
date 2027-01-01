@@ -180,7 +180,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             <button
               type="button"
               onClick={() => onAddLog(getTodayDateId())}
-              className="min-h-[44px] px-4 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn hover:opacity-95 whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <CalendarPlus className="w-4 h-4 shrink-0" />
               <span>Add Log</span>
@@ -199,8 +199,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 onClick={() => setFilter(btn.key)}
                 className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b]'
-                    : 'bg-slate-900/5 dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)]'
+                    : 'bg-slate-900/5 dark:bg-white/5 border border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {btn.label}
@@ -222,7 +222,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           <button
             type="button"
             onClick={() => onAddLog(getTodayDateId())}
-            className="mt-4 min-h-[44px] px-5 rounded-xl inline-flex items-center gap-2 text-sm font-bold bg-[#00b862] dark:bg-[#00ff88] text-white dark:text-[#04120b] neon-glow-btn"
+            className="mt-4 min-h-[44px] px-5 rounded-xl inline-flex items-center gap-2 text-sm bg-[#00ff88]/20 hover:bg-[#00ff88]/30 dark:bg-[#00ff88]/15 dark:hover:bg-[#00ff88]/25 border border-[#00c96b] dark:border-[#00ff88] text-[#045d32] dark:text-[#00ff88] font-semibold shadow-[0_0_14px_rgba(0,255,136,0.25)] dark:shadow-[0_0_16px_rgba(0,255,136,0.32)] active:scale-[0.98] transition-all"
           >
             <CalendarPlus className="w-4 h-4" />
             <span>Log First Entry</span>
