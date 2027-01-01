@@ -49,6 +49,7 @@ import {
   drainPendingWidgetLogs,
   normalizeWidgetStatus,
   syncCalendarToWidget,
+  syncThemeToWidget,
   syncTodayToWidget,
 } from './lib/widgetBridge';
 import { HOLIDAYS_UPDATED_EVENT, syncSriLankaHolidays } from './data/sriLankaHolidays';
@@ -196,6 +197,7 @@ function WorkTrackApp() {
     if (metaTheme) {
       metaTheme.setAttribute('content', theme === 'dark' ? '#050807' : '#f4f9f6');
     }
+    syncThemeToWidget(theme);
   }, [theme]);
 
   // Silently sync future Sri Lanka holidays on startup
@@ -358,7 +360,7 @@ function WorkTrackApp() {
       }));
 
       if (record.dateId === getTodayDateId()) {
-        syncTodayToWidget(record, activeJob);
+        syncTodayToWidget(record, activeJob, theme);
       }
 
       if (isDemoMode || !user) return;
@@ -368,7 +370,7 @@ function WorkTrackApp() {
         showToast(`Cloud sync failed for ${record.dateId}: ${detail}`, 'error');
       });
     },
-    [activeJob, isDemoMode, user, showToast]
+    [activeJob, isDemoMode, user, showToast, theme]
   );
 
   const handleDeleteRecord = (dateId: string) => {
@@ -381,7 +383,7 @@ function WorkTrackApp() {
     });
 
     if (dateId === getTodayDateId()) {
-      syncTodayToWidget(null, activeJob);
+      syncTodayToWidget(null, activeJob, theme);
     }
 
     if (isDemoMode || !user) return;
@@ -427,14 +429,14 @@ function WorkTrackApp() {
         }
 
         if (!todayUpdated) {
-          syncTodayToWidget(latestByDate[todayId] || null, activeJob);
+          syncTodayToWidget(latestByDate[todayId] || null, activeJob, theme);
         }
         return;
       }
 
       const todayRec = activeRecordsMap[getTodayDateId()] || null;
-      syncTodayToWidget(todayRec, activeJob);
-      syncCalendarToWidget(activeRecordsMap, activeJob);
+      syncTodayToWidget(todayRec, activeJob, theme);
+      syncCalendarToWidget(activeRecordsMap, activeJob, theme);
     };
 
     syncFromWidgetThenPush();
@@ -448,7 +450,7 @@ function WorkTrackApp() {
       syncFromWidgetThenPush();
     };
     const onHolidaysUpdated = () => {
-      syncCalendarToWidget(activeRecordsMap, activeJob);
+      syncCalendarToWidget(activeRecordsMap, activeJob, theme);
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
@@ -459,7 +461,7 @@ function WorkTrackApp() {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
     };
-  }, [activeJob, activeRecordsMap, handleSaveRecord]);
+  }, [activeJob, activeRecordsMap, handleSaveRecord, theme]);
 
   const handleQuickClockIn = () => {
     if (!activeJob) return;

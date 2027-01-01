@@ -152,6 +152,15 @@ export function getAllSriLankaHolidayDates(): string[] {
   return Object.keys(SRI_LANKA_HOLIDAYS).sort();
 }
 
+export function getAllSriLankaHolidayMap(): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const key of Object.keys(SRI_LANKA_HOLIDAYS).sort()) {
+    const name = SRI_LANKA_HOLIDAYS[key]?.name?.trim();
+    if (name) map[key] = name;
+  }
+  return map;
+}
+
 export const SRI_LANKA_HOLIDAY_DATES: string[] = getAllSriLankaHolidayDates();
 
 export function getSriLankaHoliday(dateId: string | null | undefined): SriLankaHoliday | null {
