@@ -631,7 +631,7 @@ function WorkTrackApp() {
   const displayUsername = isDemoMode ? 'demo.user' : emailToUsername(user?.email);
 
   return (
-    <div className="min-h-screen bg-[#f4f9f6] dark:bg-[#050807] text-slate-900 dark:text-white pb-24 md:pb-10 relative overflow-x-hidden">
+    <div className="min-h-screen bg-[#f4f9f6] dark:bg-[#050807] text-slate-900 dark:text-white pb-24 md:pb-10 relative overflow-x-clip">
       {/* Atmospheric subtle glow */}
       <div
         aria-hidden="true"
@@ -639,8 +639,8 @@ function WorkTrackApp() {
       />
 
       {/* Sticky Top Header with Android safe-area top padding */}
-      <header className="sticky top-0 z-30 safe-top bg-[#f4f9f6]/85 dark:bg-[#050807]/85 backdrop-blur-xl border-b border-emerald-600/15 dark:border-[#00ff88]/15">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 backdrop-blur-md bg-[#f2fcf7]/85 dark:bg-[#050807]/85 border-b border-[#00c96b]/15 dark:border-[#00ff88]/10 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-[44px] flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <WorkTrackLogo size={32} />
             <span className="text-xl font-extrabold tracking-tight">
