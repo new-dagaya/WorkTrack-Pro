@@ -161,6 +161,14 @@ export function getAllSriLankaHolidayMap(): Record<string, string> {
   return map;
 }
 
+export function getHolidayEmoji(name: string | null | undefined): string {
+  const lower = (name || '').toLowerCase();
+  if (lower.includes('poya')) return '🌕';
+  if (lower.includes('christmas')) return '🎄';
+  if (lower.includes('deepavali') || lower.includes('diwali')) return '🪔';
+  return '🎉';
+}
+
 export const SRI_LANKA_HOLIDAY_DATES: string[] = getAllSriLankaHolidayDates();
 
 export function getSriLankaHoliday(dateId: string | null | undefined): SriLankaHoliday | null {

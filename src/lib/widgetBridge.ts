@@ -5,11 +5,19 @@ import { getAllSriLankaHolidayDates, getAllSriLankaHolidayMap } from '../data/sr
 
 export interface PendingWidgetLog {
   dateId: string;
+  jobId?: string;
   action: 'in_now' | 'out_now' | 'status';
   status: string;
   inTime: string;
   outTime: string;
   updatedAt: number;
+}
+
+interface CompactWidgetRecord {
+  status: string;
+  isLate: boolean;
+  inTime: string;
+  outTime: string;
 }
 
 interface WorkTrackWidgetPluginInterface {
@@ -27,6 +35,9 @@ interface WorkTrackWidgetPluginInterface {
   }): Promise<void>;
   syncCalendarRecords(options: {
     recordsJson: string;
+    allRecordsJson?: string;
+    jobsJson?: string;
+    activeJobId?: string;
     holidaysJson: string;
     holidaysMapJson: string;
     companyName: string;
@@ -73,35 +84,61 @@ export async function syncTodayToWidget(
   }
 }
 
+function compactRecordsForJob(
+  recordsMap: Record<string, AttendanceRecord>,
+  job: JobProfile,
+  minYear: number,
+  maxYear: number
+): Record<string, CompactWidgetRecord> {
+  const compact: Record<string, CompactWidgetRecord> = {};
+  for (const [dateId, rec] of Object.entries(recordsMap || {})) {
+    const year = Number(dateId.slice(0, 4));
+    if (year >= minYear && year <= maxYear && rec?.status) {
+      compact[dateId] = {
+        status: rec.status,
+        isLate: isRecordLate(rec, job),
+        inTime: rec.inTime || '',
+        outTime: rec.outTime || '',
+      };
+    }
+  }
+  return compact;
+}
+
 export async function syncCalendarToWidget(
   recordsMap: Record<string, AttendanceRecord>,
   job: JobProfile | null,
-  theme?: ThemeMode
+  theme?: ThemeMode,
+  jobs?: JobProfile[],
+  allAttendanceByJob?: Record<string, Record<string, AttendanceRecord>>
 ): Promise<void> {
   if (!isNativeAndroid() || !job) return;
   try {
     const currentYear = new Date().getFullYear();
     const minYear = currentYear - 1;
     const maxYear = currentYear + 1;
-    const compact: Record<
-      string,
-      { status: string; isLate: boolean; inTime: string; outTime: string }
-    > = {};
+    const compactActive = compactRecordsForJob(recordsMap, job, minYear, maxYear);
 
-    for (const [dateId, rec] of Object.entries(recordsMap)) {
-      const year = Number(dateId.slice(0, 4));
-      if (year >= minYear && year <= maxYear && rec?.status) {
-        compact[dateId] = {
-          status: rec.status,
-          isLate: isRecordLate(rec, job),
-          inTime: rec.inTime || '',
-          outTime: rec.outTime || '',
-        };
-      }
+    const jobProfiles = jobs && jobs.length > 0 ? jobs : [job];
+    const jobsPayload = jobProfiles.map((j) => ({
+      id: j.id,
+      name: j.companyName || 'WorkTrack',
+      shiftInTime: j.defaultInTime || '08:30',
+      shiftOutTime: j.defaultOutTime || '17:00',
+    }));
+
+    const allCompact: Record<string, Record<string, CompactWidgetRecord>> = {};
+    for (const j of jobProfiles) {
+      const mapForJob =
+        j.id === job.id ? recordsMap : allAttendanceByJob?.[j.id] || {};
+      allCompact[j.id] = compactRecordsForJob(mapForJob, j, minYear, maxYear);
     }
 
     await WorkTrackWidget.syncCalendarRecords({
-      recordsJson: JSON.stringify(compact),
+      recordsJson: JSON.stringify(compactActive),
+      allRecordsJson: JSON.stringify(allCompact),
+      jobsJson: JSON.stringify(jobsPayload),
+      activeJobId: job.id,
       holidaysJson: JSON.stringify(getAllSriLankaHolidayDates()),
       holidaysMapJson: JSON.stringify(getAllSriLankaHolidayMap()),
       companyName: job.companyName || 'WorkTrack',

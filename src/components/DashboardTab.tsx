@@ -26,16 +26,22 @@ import {
   shiftMonthKey,
 } from '../lib/calculations';
 import {
+  getHolidayEmoji,
   getSriLankaHoliday,
   HOLIDAYS_UPDATED_EVENT,
   syncSriLankaHolidays,
 } from '../data/sriLankaHolidays';
+import {
+  DEVICE_CALENDAR_PERMISSION_EVENT,
+  getMonthDeviceCalendarEvents,
+} from '../lib/deviceCalendar';
 import { DayDetailsModal } from './DayDetailsModal';
 
 interface DashboardTabProps {
   job: JobProfile;
   recordsMap: Record<string, AttendanceRecord>;
   selectedMonthKey: string;
+  calendarSyncEnabled?: boolean;
   onChangeMonth: (monthKey: string) => void;
   onOpenDateLog: (dateId: string) => void;
   onQuickClockIn: () => Promise<void> | void;
@@ -48,6 +54,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   job,
   recordsMap,
   selectedMonthKey,
+  calendarSyncEnabled = false,
   onChangeMonth,
   onOpenDateLog,
   onQuickClockIn,
@@ -57,6 +64,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const [activeTrendIndex, setActiveTrendIndex] = useState<number>(5);
   const [selectedDetailDateId, setSelectedDetailDateId] = useState<string | null>(null);
   const [holidayVersion, setHolidayVersion] = useState<number>(0);
+  const [deviceCalendarVersion, setDeviceCalendarVersion] = useState<number>(0);
 
   const todayId = getTodayDateId();
   const todayRecord = recordsMap[todayId];
@@ -80,6 +88,27 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       syncSriLankaHolidays([selectedYear]);
     }
   }, [selectedYear]);
+
+  useEffect(() => {
+    const refreshDeviceCal = () => setDeviceCalendarVersion((v) => v + 1);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshDeviceCal();
+    };
+    window.addEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, refreshDeviceCal);
+    window.addEventListener('focus', refreshDeviceCal);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, refreshDeviceCal);
+      window.removeEventListener('focus', refreshDeviceCal);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const monthDeviceEvents = useMemo(() => {
+    if (!calendarSyncEnabled) return {};
+    return getMonthDeviceCalendarEvents(selectedMonthKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendarSyncEnabled, selectedMonthKey, deviceCalendarVersion]);
 
   const annualUsage = useMemo(
     () => calculateAnnualQuotaUsage(recordsMap, selectedYear),
@@ -194,23 +223,29 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             ))}
           </div>
 
-          {/* 7-column Date Grid — Date number + horizontal multi-dot status row underneath */}
-          <div key={`${selectedMonthKey}-${holidayVersion}`} className="grid grid-cols-7 gap-1 sm:gap-1.5">
+          {/* 7-column Date Grid — Larger bold date, subtle cell borders, glowing Today border, attendance dots + mini emojis */}
+          <div key={`${selectedMonthKey}-${holidayVersion}-${deviceCalendarVersion}-${calendarSyncEnabled ? '1' : '0'}`} className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.day || !cell.dateId) {
-                return <div key={`empty-${idx}`} className="h-11 sm:h-12" />;
+                return <div key={`empty-${idx}`} className="h-12 sm:h-[54px]" />;
               }
 
               const rec = recordsMap[cell.dateId];
               const isLateDay = isRecordLate(rec, job);
               const holiday = getSriLankaHoliday(cell.dateId);
+              const deviceDay = monthDeviceEvents[cell.dateId];
+              const hasMergedHoliday = Boolean(
+                holiday ||
+                  (deviceDay && deviceDay.holidays.length > 0) ||
+                  rec?.status === AttendanceStatus.HOLIDAY
+              );
+              const hasBirthday = Boolean(deviceDay && deviceDay.birthdays.length > 0);
+              const hasPersonalEvent = Boolean(deviceDay && deviceDay.events.length > 0);
+              const mergedHolidayName = holiday?.name || deviceDay?.holidays[0]?.title || null;
               const isToday = cell.dateId === todayId;
               const dotDelayMs = Math.min((cell.day - 1) * 14, 340);
 
               const statusDots: string[] = [];
-              if (holiday || rec?.status === AttendanceStatus.HOLIDAY) {
-                statusDots.push('#a855f7'); // Purple: Holiday
-              }
               if (rec?.status === AttendanceStatus.PRESENT) {
                 statusDots.push('#00ff88'); // Neon Green: Present
                 if (isLateDay) {
@@ -228,18 +263,28 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 statusDots.push('#ff4444'); // Red: Full Day Leave
               }
 
+              const cellEmojis: string[] = [];
+              if (hasMergedHoliday) {
+                const emoji = getHolidayEmoji(mergedHolidayName);
+                if (!cellEmojis.includes(emoji)) cellEmojis.push(emoji);
+              }
+              if (hasBirthday && !cellEmojis.includes('🎂')) {
+                cellEmojis.push('🎂');
+              }
+              if (hasPersonalEvent && !cellEmojis.includes('📅')) {
+                cellEmojis.push('📅');
+              }
+
               const cellSurfaceClass = isToday
-                ? holiday
-                  ? 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#a855f7]'
-                  : 'bg-[#00b862]/15 dark:bg-[#00ff88]/15 ring-1 ring-[#00b862] dark:ring-[#00ff88]'
-                : holiday
-                ? 'bg-[#a855f7]/10 dark:bg-[#a855f7]/12 ring-1 ring-[#a855f7]/45 hover:bg-[#a855f7]/18'
-                : 'hover:bg-slate-900/5 dark:hover:bg-white/5';
+                ? 'border-2 border-[#00ff88] bg-[#00ff88]/15 shadow-[0_0_14px_rgba(0,255,136,0.5)]'
+                : hasMergedHoliday
+                ? 'border border-[#a855f7]/45 bg-[#a855f7]/10 dark:bg-[#a855f7]/12 hover:bg-[#a855f7]/18'
+                : 'border border-[#00c96b]/20 dark:border-[#00ff88]/15 hover:bg-slate-900/5 dark:hover:bg-white/5';
 
               const dateNumberClass = cell.isSunday
-                ? 'text-[#ef4444] font-bold'
+                ? 'text-[#ef4444]'
                 : isToday
-                ? 'text-[#008f4c] dark:text-[#00ff88] font-bold'
+                ? 'text-[#008f4c] dark:text-[#00ff88]'
                 : 'text-slate-800 dark:text-slate-100';
 
               return (
@@ -247,16 +292,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   key={cell.dateId}
                   type="button"
                   onClick={() => setSelectedDetailDateId(cell.dateId!)}
-                  title={holiday ? holiday.name : undefined}
-                  aria-label={`View details for ${cell.dateId}${holiday ? ` (${holiday.name})` : ''}${isLateDay ? ' (Late)' : ''}`}
-                  className={`group h-11 sm:h-12 rounded-xl flex flex-col items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 ${cellSurfaceClass}`}
+                  title={mergedHolidayName || deviceDay?.birthdays[0]?.title || deviceDay?.events[0]?.title || undefined}
+                  aria-label={`View details for ${cell.dateId}${mergedHolidayName ? ` (${mergedHolidayName})` : ''}${isLateDay ? ' (Late)' : ''}${hasBirthday ? ' (Birthday)' : ''}${hasPersonalEvent ? ' (Event)' : ''}`}
+                  className={`group h-12 sm:h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 ${cellSurfaceClass}`}
                 >
                   <span
-                    className={`text-xs sm:text-sm font-semibold font-mono-tabular leading-none transition-transform duration-150 group-hover:scale-105 ${dateNumberClass}`}
+                    className={`text-sm sm:text-base font-bold font-mono-tabular leading-none transition-transform duration-150 group-hover:scale-105 ${dateNumberClass}`}
                   >
                     {cell.day}
                   </span>
-                  <div className="flex items-center justify-center gap-0.5 mt-0.5 h-1.5">
+                  <div className="flex items-center justify-center gap-0.5 h-3 leading-none">
                     {statusDots.map((color, dotIdx) => (
                       <span
                         key={`${color}-${dotIdx}`}
@@ -268,14 +313,23 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         }}
                       />
                     ))}
+                    {cellEmojis.map((emoji) => (
+                      <span
+                        key={emoji}
+                        aria-hidden="true"
+                        className="text-[10px] leading-none"
+                      >
+                        {emoji}
+                      </span>
+                    ))}
                   </div>
                 </button>
               );
             })}
           </div>
 
-          {/* Accessible Legend */}
-          <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+          {/* Accessible Legend (Attendance Dots + Holiday/Event Mini Emojis) */}
+          <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
             <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
               <span className="w-2 h-2 rounded-full bg-[#00ff88] wt-legend-dot" />
               <span>Present</span>
@@ -292,9 +346,21 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <span className="w-2 h-2 rounded-full bg-[#ff4444] wt-legend-dot" />
               <span>Full Leave</span>
             </span>
-            <span className="group inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white">
-              <span className="w-2 h-2 rounded-full bg-[#a855f7] wt-legend-dot" />
+            <span className="inline-flex items-center gap-1 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span aria-hidden="true" className="text-[11px] leading-none">🌕</span>
+              <span>Poya</span>
+            </span>
+            <span className="inline-flex items-center gap-1 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span aria-hidden="true" className="text-[11px] leading-none">🎉</span>
               <span>Holiday</span>
+            </span>
+            <span className="inline-flex items-center gap-1 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span aria-hidden="true" className="text-[11px] leading-none">🎂</span>
+              <span>Birthday</span>
+            </span>
+            <span className="inline-flex items-center gap-1 transition-colors hover:text-slate-900 dark:hover:text-white">
+              <span aria-hidden="true" className="text-[11px] leading-none">📅</span>
+              <span>Event</span>
             </span>
           </div>
         </section>
@@ -565,6 +631,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         dateId={selectedDetailDateId}
         record={selectedDetailDateId ? recordsMap[selectedDetailDateId] || null : null}
         job={job}
+        deviceEvents={selectedDetailDateId ? monthDeviceEvents[selectedDetailDateId] || null : null}
         onClose={() => setSelectedDetailDateId(null)}
         onEditLog={onOpenDateLog}
       />

@@ -62,6 +62,10 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
     public static final String KEY_HOLIDAY_DATES = "sl_holiday_dates";
     public static final String KEY_HOLIDAY_NAMES_MAP = "sl_holiday_names_map";
     public static final String KEY_THEME = "app_theme";
+    public static final String KEY_WIDGET_MONTH_OFFSET = "widget_month_offset";
+    public static final String KEY_JOBS_LIST = "jobs_list_json";
+    public static final String KEY_ACTIVE_JOB_ID = "widget_active_job_id";
+    public static final String KEY_ALL_RECORDS_MAP = "all_jobs_records_map";
 
     public static boolean isLightTheme(Context context) {
         if (context == null) return false;
@@ -689,10 +693,15 @@ public class QuickLogWidgetActivity extends Activity {
             editor.putString(WorkTrackQuickWidget.KEY_OUT_TIME, outTime == null ? "" : outTime);
         }
 
+        String activeJobId = prefs.getString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, "");
+
         try {
             String existing = prefs.getString(WorkTrackQuickWidget.KEY_PENDING_LOGS, "[]");
             JSONArray arr = new JSONArray(existing);
             JSONObject entry = new JSONObject();
+            if (activeJobId != null && !activeJobId.trim().isEmpty()) {
+                entry.put("jobId", activeJobId.trim());
+            }
             entry.put("dateId", selectedDateId);
             entry.put("action", action);
             entry.put("status", status);
@@ -715,6 +724,18 @@ public class QuickLogWidgetActivity extends Activity {
             dayObj.put("outTime", outTime == null ? "" : outTime);
             mapObj.put(selectedDateId, dayObj);
             editor.putString(WorkTrackQuickWidget.KEY_RECORDS_MAP, mapObj.toString());
+
+            if (activeJobId != null && !activeJobId.trim().isEmpty()) {
+                String rawAllMap = prefs.getString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, "{}");
+                JSONObject allMapObj = new JSONObject(rawAllMap);
+                JSONObject jobMapObj = allMapObj.optJSONObject(activeJobId.trim());
+                if (jobMapObj == null) {
+                    jobMapObj = new JSONObject();
+                }
+                jobMapObj.put(selectedDateId, dayObj);
+                allMapObj.put(activeJobId.trim(), jobMapObj);
+                editor.putString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, allMapObj.toString());
+            }
         } catch (Exception ignored) {
             // Keep widget responsive even if calendar map update fails
         }
@@ -809,6 +830,20 @@ public class WorkTrackWidgetPlugin extends Plugin {
         if (recordsJson != null && !recordsJson.trim().isEmpty()) {
             editor.putString(WorkTrackQuickWidget.KEY_RECORDS_MAP, recordsJson);
         }
+        String allRecordsJson = call.getString("allRecordsJson");
+        if (allRecordsJson != null && !allRecordsJson.trim().isEmpty()) {
+            editor.putString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, allRecordsJson);
+        }
+        String jobsJson = call.getString("jobsJson");
+        if (jobsJson != null && !jobsJson.trim().isEmpty()) {
+            editor.putString(WorkTrackQuickWidget.KEY_JOBS_LIST, jobsJson);
+        }
+        boolean quickNeedsRefresh = false;
+        String activeJobId = call.getString("activeJobId");
+        if (activeJobId != null && !activeJobId.trim().isEmpty()) {
+            editor.putString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, activeJobId.trim());
+            quickNeedsRefresh = true;
+        }
         String holidaysJson = call.getString("holidaysJson");
         if (holidaysJson != null && !holidaysJson.trim().isEmpty()) {
             editor.putString(WorkTrackQuickWidget.KEY_HOLIDAY_DATES, holidaysJson);
@@ -820,14 +855,19 @@ public class WorkTrackWidgetPlugin extends Plugin {
         String companyName = call.getString("companyName");
         if (companyName != null && !companyName.trim().isEmpty()) {
             editor.putString(WorkTrackQuickWidget.KEY_COMPANY, companyName);
+            quickNeedsRefresh = true;
         }
         String rawTheme = call.getString("theme");
         if (rawTheme != null && !rawTheme.trim().isEmpty()) {
             editor.putString(WorkTrackQuickWidget.KEY_THEME, "light".equalsIgnoreCase(rawTheme.trim()) ? "light" : "dark");
+            quickNeedsRefresh = true;
         }
         editor.apply();
 
         WorkTrackCalendarWidget.updateAllWidgets(context);
+        if (quickNeedsRefresh) {
+            WorkTrackQuickWidget.updateAllWidgets(context);
+        }
         call.resolve();
     }
 
@@ -934,28 +974,42 @@ function buildJavaIdArray(prefix, count) {
 
 const WORKTRACK_CALENDAR_WIDGET_SOURCE = `package com.worktrack.proattendance2026;
 
+import android.Manifest;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.net.Uri;
+import android.provider.CalendarContract;
 import android.view.View;
 import android.widget.RemoteViews;
+import androidx.core.content.ContextCompat;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class WorkTrackCalendarWidget extends AppWidgetProvider {
+    public static final String ACTION_PREV_MONTH = "com.worktrack.proattendance2026.ACTION_WIDGET_PREV_MONTH";
+    public static final String ACTION_NEXT_MONTH = "com.worktrack.proattendance2026.ACTION_WIDGET_NEXT_MONTH";
+    public static final String ACTION_PREV_JOB = "com.worktrack.proattendance2026.ACTION_WIDGET_PREV_JOB";
+    public static final String ACTION_NEXT_JOB = "com.worktrack.proattendance2026.ACTION_WIDGET_NEXT_JOB";
+
     private static final int COLOR_SUNDAY = Color.parseColor("#EF4444");
     private static final int COLOR_ACCENT_DARK = Color.parseColor("#00FF88");
     private static final int COLOR_ACCENT_LIGHT = Color.parseColor("#047857");
@@ -963,8 +1017,6 @@ public class WorkTrackCalendarWidget extends AppWidgetProvider {
     private static final int COLOR_TEXT_LIGHT = Color.parseColor("#0F172A");
     private static final int COLOR_MUTED_DARK = Color.parseColor("#94A3B8");
     private static final int COLOR_MUTED_LIGHT = Color.parseColor("#334155");
-    private static final int COLOR_HOLIDAY_DARK = Color.parseColor("#A855F7");
-    private static final int COLOR_HOLIDAY_LIGHT = Color.parseColor("#9333EA");
 
     private static final Map<String, String> SRI_LANKA_HOLIDAY_NAMES = new HashMap<>();
     static {
@@ -993,14 +1045,23 @@ ${buildJavaIdArray('cal_day', 42)}
 ${buildJavaIdArray('cal_dot', 42)}
     };
 
-    public static String getHolidayName(Context context, String dateId) {
+    private static final int[] EMOJI_IDS = {
+${buildJavaIdArray('cal_emoji', 42)}
+    };
+
+    public static String getHolidayEmoji(String name) {
+        if (name == null || name.trim().isEmpty()) return "\uD83C\uDF89";
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.contains("poya")) return "\uD83C\uDF15";
+        if (lower.contains("christmas")) return "\uD83C\uDF84";
+        if (lower.contains("deepavali") || lower.contains("diwali")) return "\uD83E\uDE94";
+        return "\uD83C\uDF89";
+    }
+
+    private static String getHolidayNameFromPrefs(SharedPreferences prefs, String dateId) {
         if (dateId == null || dateId.trim().isEmpty()) return null;
         String key = dateId.trim();
-        if (context != null) {
-            SharedPreferences prefs = context.getSharedPreferences(
-                WorkTrackQuickWidget.PREFS_NAME,
-                Context.MODE_PRIVATE
-            );
+        if (prefs != null) {
             String rawNames = prefs.getString(WorkTrackQuickWidget.KEY_HOLIDAY_NAMES_MAP, "{}");
             try {
                 JSONObject namesObj = new JSONObject(rawNames);
@@ -1013,6 +1074,17 @@ ${buildJavaIdArray('cal_dot', 42)}
             }
         }
         return SRI_LANKA_HOLIDAY_NAMES.get(key);
+    }
+
+    public static String getHolidayName(Context context, String dateId) {
+        SharedPreferences prefs = null;
+        if (context != null) {
+            prefs = context.getSharedPreferences(
+                WorkTrackQuickWidget.PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+        }
+        return getHolidayNameFromPrefs(prefs, dateId);
     }
 
     public static Set<String> getHolidayDateSet(SharedPreferences prefs) {
@@ -1046,6 +1118,177 @@ ${buildJavaIdArray('cal_dot', 42)}
         return holidayDates;
     }
 
+    private static Map<String, Set<String>> loadDeviceCalendarEmojis(Context context, int year, int month) {
+        Map<String, Set<String>> map = new HashMap<>();
+        if (context == null) return map;
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR)
+                != PackageManager.PERMISSION_GRANTED) {
+            return map;
+        }
+
+        Cursor cursor = null;
+        try {
+            Calendar startCal = Calendar.getInstance();
+            startCal.set(year, month, 1, 0, 0, 0);
+            startCal.set(Calendar.MILLISECOND, 0);
+            long rangeStart = startCal.getTimeInMillis() - 86400000L;
+
+            Calendar endCal = (Calendar) startCal.clone();
+            endCal.set(Calendar.DAY_OF_MONTH, endCal.getActualMaximum(Calendar.DAY_OF_MONTH));
+            endCal.set(Calendar.HOUR_OF_DAY, 23);
+            endCal.set(Calendar.MINUTE, 59);
+            endCal.set(Calendar.SECOND, 59);
+            endCal.set(Calendar.MILLISECOND, 999);
+            long rangeEnd = endCal.getTimeInMillis() + 86400000L;
+
+            Uri.Builder builder = CalendarContract.Instances.CONTENT_URI.buildUpon();
+            ContentUris.appendId(builder, rangeStart);
+            ContentUris.appendId(builder, rangeEnd);
+
+            String[] projection = new String[] {
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END,
+                CalendarContract.Instances.ALL_DAY,
+                CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                CalendarContract.Calendars.ACCOUNT_TYPE
+            };
+
+            cursor = context.getContentResolver().query(
+                builder.build(),
+                projection,
+                CalendarContract.Instances.VISIBLE + " = 1",
+                null,
+                CalendarContract.Instances.BEGIN + " ASC"
+            );
+
+            if (cursor == null) return map;
+
+            SimpleDateFormat localFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            SimpleDateFormat utcFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            utcFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+            String monthPrefix = String.format(Locale.US, "%04d-%02d-", year, month + 1);
+
+            while (cursor.moveToNext()) {
+                String title = cursor.getString(0);
+                if (title == null) title = "";
+                long beginMs = cursor.getLong(1);
+                boolean isAllDay = cursor.getInt(3) == 1;
+                String calName = cursor.getString(4);
+                if (calName == null) calName = "";
+
+                String dateStr = isAllDay ? utcFmt.format(new java.util.Date(beginMs)) : localFmt.format(new java.util.Date(beginMs));
+                if (!dateStr.startsWith(monthPrefix)) continue;
+
+                String lowerTitle = title.toLowerCase(Locale.US);
+                String lowerCal = calName.toLowerCase(Locale.US);
+                String emoji;
+                if (lowerTitle.contains("birthday") || lowerCal.contains("birthday")) {
+                    emoji = "\uD83C\uDF82";
+                } else if (lowerCal.contains("holiday") || lowerTitle.contains("poya") || lowerTitle.contains("holiday")) {
+                    emoji = getHolidayEmoji(title);
+                } else {
+                    emoji = "\uD83D\uDCC5";
+                }
+
+                Set<String> bucket = map.get(dateStr);
+                if (bucket == null) {
+                    bucket = new LinkedHashSet<>();
+                    map.put(dateStr, bucket);
+                }
+                bucket.add(emoji);
+            }
+        } catch (Exception ignored) {
+            // Keep widget resilient if CalendarContract is unavailable
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {
+                    // Ignore cursor close error
+                }
+            }
+        }
+        return map;
+    }
+
+    private static PendingIntent buildActionBroadcast(Context context, String action, int requestCode) {
+        Intent intent = new Intent(context, WorkTrackCalendarWidget.class);
+        intent.setAction(action);
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    private static void cycleJob(Context context, int delta) {
+        SharedPreferences prefs = context.getSharedPreferences(
+            WorkTrackQuickWidget.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJobs = prefs.getString(WorkTrackQuickWidget.KEY_JOBS_LIST, "[]");
+        JSONArray jobsArr;
+        try {
+            jobsArr = new JSONArray(rawJobs);
+        } catch (Exception ignored) {
+            return;
+        }
+        int len = jobsArr.length();
+        if (len <= 1) return;
+
+        String activeJobId = prefs.getString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, "");
+        int currentIndex = 0;
+        for (int i = 0; i < len; i++) {
+            JSONObject item = jobsArr.optJSONObject(i);
+            if (item != null && activeJobId.equals(item.optString("id", ""))) {
+                currentIndex = i;
+                break;
+            }
+        }
+
+        int nextIndex = (currentIndex + delta + len) % len;
+        JSONObject nextJob = jobsArr.optJSONObject(nextIndex);
+        if (nextJob == null) return;
+
+        String nextId = nextJob.optString("id", "");
+        String nextName = nextJob.optString("name", "WorkTrack");
+        String nextShiftIn = nextJob.optString("shiftInTime", "08:30");
+        String nextShiftOut = nextJob.optString("shiftOutTime", "17:00");
+
+        JSONObject nextRecordsObj = new JSONObject();
+        try {
+            String rawAll = prefs.getString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, "{}");
+            JSONObject allObj = new JSONObject(rawAll);
+            JSONObject jobMap = allObj.optJSONObject(nextId);
+            if (jobMap != null) {
+                nextRecordsObj = jobMap;
+            }
+        } catch (Exception ignored) {
+            nextRecordsObj = new JSONObject();
+        }
+
+        String todayId = WorkTrackQuickWidget.getTodayDateId();
+        JSONObject todayRec = nextRecordsObj.optJSONObject(todayId);
+
+        SharedPreferences.Editor editor = prefs.edit()
+            .putString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, nextId)
+            .putString(WorkTrackQuickWidget.KEY_COMPANY, nextName)
+            .putString(WorkTrackQuickWidget.KEY_SHIFT_IN, nextShiftIn)
+            .putString(WorkTrackQuickWidget.KEY_SHIFT_OUT, nextShiftOut)
+            .putString(WorkTrackQuickWidget.KEY_RECORDS_MAP, nextRecordsObj.toString())
+            .putString(WorkTrackQuickWidget.KEY_DATE_ID, todayId)
+            .putString(WorkTrackQuickWidget.KEY_STATUS, todayRec != null ? todayRec.optString("status", "") : "")
+            .putBoolean(WorkTrackQuickWidget.KEY_IS_LATE, todayRec != null && todayRec.optBoolean("isLate", false))
+            .putString(WorkTrackQuickWidget.KEY_IN_TIME, todayRec != null ? todayRec.optString("inTime", "") : "")
+            .putString(WorkTrackQuickWidget.KEY_OUT_TIME, todayRec != null ? todayRec.optString("outTime", "") : "");
+        editor.apply();
+
+        updateAllWidgets(context);
+        WorkTrackQuickWidget.updateAllWidgets(context);
+    }
+
     public static void updateAllWidgets(Context context) {
         if (context == null) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -1066,11 +1309,19 @@ ${buildJavaIdArray('cal_dot', 42)}
         boolean isLight = "light".equalsIgnoreCase(prefs.getString(WorkTrackQuickWidget.KEY_THEME, "dark"));
         String company = prefs.getString(WorkTrackQuickWidget.KEY_COMPANY, "WorkTrack");
         String rawRecords = prefs.getString(WorkTrackQuickWidget.KEY_RECORDS_MAP, "{}");
+        int monthOffset = prefs.getInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0);
+
+        boolean hasMultipleJobs = false;
+        try {
+            JSONArray jobsArr = new JSONArray(prefs.getString(WorkTrackQuickWidget.KEY_JOBS_LIST, "[]"));
+            hasMultipleJobs = jobsArr.length() > 1;
+        } catch (Exception ignored) {
+            hasMultipleJobs = false;
+        }
 
         int accentColor = isLight ? COLOR_ACCENT_LIGHT : COLOR_ACCENT_DARK;
         int primaryTextColor = isLight ? COLOR_TEXT_LIGHT : COLOR_TEXT_DARK;
         int mutedTextColor = isLight ? COLOR_MUTED_LIGHT : COLOR_MUTED_DARK;
-        int holidayDotColor = isLight ? COLOR_HOLIDAY_LIGHT : COLOR_HOLIDAY_DARK;
 
         JSONObject recordsObj;
         try {
@@ -1082,15 +1333,22 @@ ${buildJavaIdArray('cal_dot', 42)}
         Set<String> holidayDates = getHolidayDateSet(prefs);
 
         Calendar now = Calendar.getInstance();
-        int year = now.get(Calendar.YEAR);
-        int month = now.get(Calendar.MONTH); // 0-based
+        int todayYear = now.get(Calendar.YEAR);
+        int todayMonth = now.get(Calendar.MONTH);
         int todayDay = now.get(Calendar.DAY_OF_MONTH);
 
         Calendar firstDay = (Calendar) now.clone();
         firstDay.set(Calendar.DAY_OF_MONTH, 1);
+        if (monthOffset != 0) {
+            firstDay.add(Calendar.MONTH, monthOffset);
+        }
+        int year = firstDay.get(Calendar.YEAR);
+        int month = firstDay.get(Calendar.MONTH); // 0-based
         int dow = firstDay.get(Calendar.DAY_OF_WEEK); // 1=Sun..7=Sat
         int mondayOffset = (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
         int daysInMonth = firstDay.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+        Map<String, Set<String>> deviceEmojis = loadDeviceCalendarEmojis(context, year, month);
 
         String monthTitle = new SimpleDateFormat("MMM yyyy", Locale.US)
             .format(firstDay.getTime())
@@ -1104,11 +1362,35 @@ ${buildJavaIdArray('cal_dot', 42)}
         );
         views.setTextViewText(R.id.cal_month_title, monthTitle);
         views.setTextColor(R.id.cal_month_title, primaryTextColor);
-        views.setTextViewText(
-            R.id.cal_company_label,
-            (company != null && !company.trim().isEmpty()) ? "• " + company : "• WorkTrack"
+        views.setTextColor(R.id.btn_prev_month, accentColor);
+        views.setTextColor(R.id.btn_next_month, accentColor);
+        views.setOnClickPendingIntent(
+            R.id.btn_prev_month,
+            buildActionBroadcast(context, ACTION_PREV_MONTH, 3001)
         );
+        views.setOnClickPendingIntent(
+            R.id.btn_next_month,
+            buildActionBroadcast(context, ACTION_NEXT_MONTH, 3002)
+        );
+
+        String displayCompany = (company != null && !company.trim().isEmpty()) ? company.trim() : "WorkTrack";
+        views.setTextViewText(R.id.cal_company_label, displayCompany);
         views.setTextColor(R.id.cal_company_label, accentColor);
+        views.setTextColor(R.id.btn_prev_job, accentColor);
+        views.setTextColor(R.id.btn_next_job, accentColor);
+        views.setViewVisibility(R.id.btn_prev_job, hasMultipleJobs ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.btn_next_job, hasMultipleJobs ? View.VISIBLE : View.GONE);
+        if (hasMultipleJobs) {
+            views.setOnClickPendingIntent(
+                R.id.btn_prev_job,
+                buildActionBroadcast(context, ACTION_PREV_JOB, 3003)
+            );
+            views.setOnClickPendingIntent(
+                R.id.btn_next_job,
+                buildActionBroadcast(context, ACTION_NEXT_JOB, 3004)
+            );
+        }
+
         views.setTextColor(R.id.btn_widget_open_app, accentColor);
 
         for (int h = 0; h < 7; h++) {
@@ -1117,6 +1399,7 @@ ${buildJavaIdArray('cal_dot', 42)}
 
         // Only attach the full MainActivity launch PendingIntent to the top-right OPEN button
         Intent launchIntent = new Intent(context, MainActivity.class);
+        launchIntent.putExtra("reset_widget_month", true);
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openAppPendingIntent = PendingIntent.getActivity(
             context,
@@ -1135,7 +1418,9 @@ ${buildJavaIdArray('cal_dot', 42)}
 
             if (dayNum < 1 || dayNum > daysInMonth) {
                 views.setTextViewText(DAY_IDS[i], "");
-                views.setViewVisibility(DOT_IDS[i], View.INVISIBLE);
+                views.setViewVisibility(DOT_IDS[i], View.GONE);
+                views.setTextViewText(EMOJI_IDS[i], "");
+                views.setViewVisibility(EMOJI_IDS[i], View.GONE);
                 views.setInt(CELL_IDS[i], "setBackgroundResource", 0);
                 views.setOnClickPendingIntent(CELL_IDS[i], null);
                 continue;
@@ -1143,7 +1428,7 @@ ${buildJavaIdArray('cal_dot', 42)}
 
             rowHasDay[row] = 1;
             String dateId = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayNum);
-            boolean isToday = (dayNum == todayDay);
+            boolean isToday = (year == todayYear && month == todayMonth && dayNum == todayDay);
             boolean isSunday = (col == 6);
             boolean isHolidayDate = holidayDates.contains(dateId);
 
@@ -1169,28 +1454,51 @@ ${buildJavaIdArray('cal_dot', 42)}
                     isLight ? R.drawable.widget_calendar_holiday_bg_light : R.drawable.widget_calendar_holiday_bg_dark
                 );
             } else {
-                views.setInt(CELL_IDS[i], "setBackgroundResource", 0);
+                views.setInt(
+                    CELL_IDS[i],
+                    "setBackgroundResource",
+                    isLight ? R.drawable.widget_calendar_cell_bg_light : R.drawable.widget_calendar_cell_bg_dark
+                );
             }
 
             JSONObject rec = recordsObj.optJSONObject(dateId);
-            if (rec != null) {
-                String status = rec.optString("status", "");
-                boolean isLate = rec.optBoolean("isLate", false);
-                if (!status.trim().isEmpty()) {
-                    int dotColor = WorkTrackQuickWidget.getStatusColor(status, isLate, isLight);
-                    views.setViewVisibility(DOT_IDS[i], View.VISIBLE);
-                    views.setInt(DOT_IDS[i], "setColorFilter", dotColor);
-                } else if (isHolidayDate) {
-                    views.setViewVisibility(DOT_IDS[i], View.VISIBLE);
-                    views.setInt(DOT_IDS[i], "setColorFilter", holidayDotColor);
-                } else {
-                    views.setViewVisibility(DOT_IDS[i], View.INVISIBLE);
-                }
-            } else if (isHolidayDate) {
+            String status = rec != null ? rec.optString("status", "").trim() : "";
+            boolean isLate = rec != null && rec.optBoolean("isLate", false);
+            boolean isLoggedHoliday = "Holiday".equalsIgnoreCase(status);
+
+            // Colored dots ONLY for attendance statuses (Present / Late / Half / Short / Full Leave)
+            if (!status.isEmpty() && !isLoggedHoliday) {
+                int dotColor = WorkTrackQuickWidget.getStatusColor(status, isLate, isLight);
                 views.setViewVisibility(DOT_IDS[i], View.VISIBLE);
-                views.setInt(DOT_IDS[i], "setColorFilter", holidayDotColor);
+                views.setInt(DOT_IDS[i], "setColorFilter", dotColor);
             } else {
-                views.setViewVisibility(DOT_IDS[i], View.INVISIBLE);
+                views.setViewVisibility(DOT_IDS[i], View.GONE);
+            }
+
+            // Mini emojis side-by-side for Poya / Holiday / Birthday / Google Calendar Event
+            Set<String> cellEmojis = new LinkedHashSet<>();
+            if (isHolidayDate || isLoggedHoliday) {
+                String hName = getHolidayNameFromPrefs(prefs, dateId);
+                cellEmojis.add(getHolidayEmoji(hName));
+            }
+            Set<String> devSet = deviceEmojis.get(dateId);
+            if (devSet != null) {
+                cellEmojis.addAll(devSet);
+            }
+
+            if (!cellEmojis.isEmpty()) {
+                StringBuilder emojiSb = new StringBuilder();
+                int count = 0;
+                for (String em : cellEmojis) {
+                    emojiSb.append(em);
+                    count++;
+                    if (count >= 2) break;
+                }
+                views.setTextViewText(EMOJI_IDS[i], emojiSb.toString());
+                views.setViewVisibility(EMOJI_IDS[i], View.VISIBLE);
+            } else {
+                views.setTextViewText(EMOJI_IDS[i], "");
+                views.setViewVisibility(EMOJI_IDS[i], View.GONE);
             }
 
             // Tapping any date cell opens the floating translucent Home Screen QuickLogWidgetActivity
@@ -1224,8 +1532,30 @@ ${buildJavaIdArray('cal_dot', 42)}
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (intent != null && AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(intent.getAction())) {
+        if (intent == null || intent.getAction() == null) return;
+        String action = intent.getAction();
+        if (AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(action)) {
             updateAllWidgets(context);
+        } else if (ACTION_PREV_MONTH.equals(action)) {
+            SharedPreferences prefs = context.getSharedPreferences(
+                WorkTrackQuickWidget.PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+            int offset = prefs.getInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0);
+            prefs.edit().putInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, offset - 1).apply();
+            updateAllWidgets(context);
+        } else if (ACTION_NEXT_MONTH.equals(action)) {
+            SharedPreferences prefs = context.getSharedPreferences(
+                WorkTrackQuickWidget.PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+            int offset = prefs.getInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0);
+            prefs.edit().putInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, offset + 1).apply();
+            updateAllWidgets(context);
+        } else if (ACTION_PREV_JOB.equals(action)) {
+            cycleJob(context, -1);
+        } else if (ACTION_NEXT_JOB.equals(action)) {
+            cycleJob(context, 1);
         }
     }
 }
@@ -1233,21 +1563,91 @@ ${buildJavaIdArray('cal_dot', 42)}
 
 const MAIN_ACTIVITY_SOURCE = `package com.worktrack.proattendance2026;
 
+import android.Manifest;
+import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.CalendarContract;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    private static final int REQUEST_READ_CALENDAR = 4102;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WorkTrackWidgetPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
-            this.bridge.getWebView().addJavascriptInterface(new WorkTrackBrowserBridge(), "WorkTrackBrowser");
+            WebView webView = this.bridge.getWebView();
+            webView.addJavascriptInterface(new WorkTrackBrowserBridge(), "WorkTrackBrowser");
+            webView.addJavascriptInterface(new AndroidFileBridge(), "AndroidFileBridge");
         }
+        handleResetWidgetMonthIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleResetWidgetMonthIntent(intent);
+    }
+
+    private void handleResetWidgetMonthIntent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra("reset_widget_month", false)) {
+            return;
+        }
+        intent.removeExtra("reset_widget_month");
+        SharedPreferences prefs = getSharedPreferences(
+            WorkTrackQuickWidget.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        prefs.edit().putInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0).apply();
+        WorkTrackCalendarWidget.updateAllWidgets(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_READ_CALENDAR) {
+            boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            dispatchCalendarPermissionEvent(granted);
+        }
+    }
+
+    private void dispatchCalendarPermissionEvent(final boolean granted) {
+        final String js = "window.dispatchEvent(new CustomEvent('worktrack-calendar-permission', { detail: { granted: "
+            + (granted ? "true" : "false") + " } }));";
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {
+                // WebView may already be detached
+            }
+        });
+    }
+
+    private boolean isCalendarPermissionGranted() {
+        return ContextCompat.checkSelfPermission(
+            MainActivity.this,
+            Manifest.permission.READ_CALENDAR
+        ) == PackageManager.PERMISSION_GRANTED;
     }
 
     public class WorkTrackBrowserBridge {
@@ -1271,6 +1671,141 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             return true;
+        }
+    }
+
+    public class AndroidFileBridge {
+        @JavascriptInterface
+        public boolean hasCalendarPermission() {
+            return isCalendarPermissionGranted();
+        }
+
+        @JavascriptInterface
+        public void requestCalendarPermission() {
+            if (isCalendarPermissionGranted()) {
+                dispatchCalendarPermissionEvent(true);
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[] { Manifest.permission.READ_CALENDAR },
+                        REQUEST_READ_CALENDAR
+                    );
+                } catch (Exception ignored) {
+                    dispatchCalendarPermissionEvent(false);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getDeviceCalendarEvents(final long startMillis, final long endMillis) {
+            JSONArray results = new JSONArray();
+            if (!isCalendarPermissionGranted() || endMillis <= startMillis) {
+                return results.toString();
+            }
+
+            Cursor cursor = null;
+            try {
+                Uri.Builder builder = CalendarContract.Instances.CONTENT_URI.buildUpon();
+                ContentUris.appendId(builder, startMillis);
+                ContentUris.appendId(builder, endMillis);
+
+                String[] projection = new String[] {
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.END,
+                    CalendarContract.Instances.ALL_DAY,
+                    CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Calendars.ACCOUNT_TYPE
+                };
+
+                String selection = CalendarContract.Instances.VISIBLE + " = 1";
+                String sortOrder = CalendarContract.Instances.BEGIN + " ASC";
+
+                cursor = getContentResolver().query(
+                    builder.build(),
+                    projection,
+                    selection,
+                    null,
+                    sortOrder
+                );
+
+                if (cursor != null) {
+                    int idxTitle = cursor.getColumnIndex(CalendarContract.Instances.TITLE);
+                    int idxBegin = cursor.getColumnIndex(CalendarContract.Instances.BEGIN);
+                    int idxEnd = cursor.getColumnIndex(CalendarContract.Instances.END);
+                    int idxAllDay = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY);
+                    int idxCalName = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME);
+                    int idxAcctType = cursor.getColumnIndex(CalendarContract.Calendars.ACCOUNT_TYPE);
+
+                    while (cursor.moveToNext()) {
+                        String rawTitle = idxTitle >= 0 ? cursor.getString(idxTitle) : "";
+                        String title = rawTitle == null ? "" : rawTitle.trim();
+                        if (title.isEmpty()) continue;
+
+                        long beginMs = idxBegin >= 0 ? cursor.getLong(idxBegin) : 0L;
+                        long endMs = idxEnd >= 0 ? cursor.getLong(idxEnd) : beginMs;
+                        boolean allDay = idxAllDay >= 0 && cursor.getInt(idxAllDay) == 1;
+                        String rawCalName = idxCalName >= 0 ? cursor.getString(idxCalName) : "";
+                        String calendarName = rawCalName == null ? "" : rawCalName.trim();
+                        String rawAcctType = idxAcctType >= 0 ? cursor.getString(idxAcctType) : "";
+                        String acctType = rawAcctType == null ? "" : rawAcctType.trim();
+
+                        String titleLower = title.toLowerCase(Locale.US);
+                        String calLower = calendarName.toLowerCase(Locale.US);
+                        String acctLower = acctType.toLowerCase(Locale.US);
+
+                        boolean isBirthday =
+                            calLower.contains("birthday")
+                            || calLower.contains("contacts")
+                            || acctLower.contains("contacts")
+                            || titleLower.contains("birthday")
+                            || titleLower.contains("b'day")
+                            || titleLower.contains("bday");
+
+                        boolean isHoliday =
+                            !isBirthday && (
+                                calLower.contains("holiday")
+                                || calLower.contains("poya")
+                                || calLower.contains("public holiday")
+                                || titleLower.contains("holiday")
+                                || titleLower.contains("poya")
+                                || titleLower.contains("independence day")
+                                || titleLower.contains("christmas")
+                                || titleLower.contains("good friday")
+                                || titleLower.contains("new year")
+                                || titleLower.contains("deepavali")
+                                || titleLower.contains("thai pongal")
+                                || titleLower.contains("vesak")
+                                || titleLower.contains("ramazan")
+                                || titleLower.contains("id-ul")
+                                || titleLower.contains("milad")
+                            );
+
+                        JSONObject item = new JSONObject();
+                        item.put("title", title);
+                        item.put("startMs", beginMs);
+                        item.put("endMs", endMs);
+                        item.put("allDay", allDay);
+                        item.put("calendarName", calendarName);
+                        item.put("isBirthday", isBirthday);
+                        item.put("isHoliday", isHoliday);
+                        results.put(item);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Return partial/empty results safely if calendar provider query fails
+            } finally {
+                if (cursor != null) {
+                    try {
+                        cursor.close();
+                    } catch (Exception ignored) {}
+                }
+            }
+
+            return results.toString();
         }
     }
 }
@@ -1409,13 +1944,35 @@ const CALENDAR_WIDGET_BG_LIGHT_XML = `<?xml version="1.0" encoding="utf-8"?>
 
 const CALENDAR_WIDGET_BG_XML = CALENDAR_WIDGET_BG_DARK_XML;
 
+const CALENDAR_WIDGET_CELL_BG_DARK_XML = `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="6dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#2600FF88" />
+</shape>
+`;
+
+const CALENDAR_WIDGET_CELL_BG_LIGHT_XML = `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="6dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#3300C96B" />
+</shape>
+`;
+
 const CALENDAR_WIDGET_TODAY_BG_DARK_XML = `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <solid android:color="#2600FF88" />
     <corners android:radius="6dp" />
     <stroke
-        android:width="1dp"
+        android:width="2dp"
         android:color="#00FF88" />
 </shape>
 `;
@@ -1423,10 +1980,10 @@ const CALENDAR_WIDGET_TODAY_BG_DARK_XML = `<?xml version="1.0" encoding="utf-8"?
 const CALENDAR_WIDGET_TODAY_BG_LIGHT_XML = `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#2800C96B" />
+    <solid android:color="#2E00FF88" />
     <corners android:radius="6dp" />
     <stroke
-        android:width="1dp"
+        android:width="2dp"
         android:color="#00C96B" />
 </shape>
 `;
@@ -1507,7 +2064,7 @@ function buildCalendarWidgetLayoutXml() {
             android:id="@+id/cal_cell_${idx}"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_margin="0.5dp"
+            android:layout_margin="1dp"
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
@@ -1523,17 +2080,35 @@ function buildCalendarWidgetLayoutXml() {
                 android:includeFontPadding="false"
                 android:text=""
                 android:textColor="${c === 6 ? '#EF4444' : '#F8FAFC'}"
-                android:textSize="9sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <ImageView
-                android:id="@+id/cal_dot_${idx}"
-                android:layout_width="3.5dp"
-                android:layout_height="3.5dp"
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="0.5dp"
-                android:contentDescription="Day status indicator"
-                android:src="@drawable/widget_calendar_dot"
-                android:visibility="invisible" />
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/cal_dot_${idx}"
+                    android:layout_width="4dp"
+                    android:layout_height="4dp"
+                    android:contentDescription="Day status indicator"
+                    android:src="@drawable/widget_calendar_dot"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/cal_emoji_${idx}"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="1dp"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textSize="9sp"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>`);
     }
     rowsXml.push(`    <LinearLayout
@@ -1553,10 +2128,10 @@ ${cellsXml.join('\n')}
     android:layout_height="match_parent"
     android:background="@drawable/widget_calendar_bg_dark"
     android:orientation="vertical"
-    android:paddingLeft="8dp"
-    android:paddingRight="8dp"
-    android:paddingTop="4dp"
-    android:paddingBottom="4dp">
+    android:paddingLeft="6dp"
+    android:paddingRight="6dp"
+    android:paddingTop="3dp"
+    android:paddingBottom="3dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -1565,37 +2140,108 @@ ${cellsXml.join('\n')}
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <TextView
+            android:id="@+id/btn_prev_month"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingStart="4dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="2dp"
+            android:text="\u2039"
+            android:textColor="#00FF88"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/cal_month_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="JAN 2027"
+            android:textColor="#F8FAFC"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_next_month"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingStart="4dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="2dp"
+            android:text="\u203A"
+            android:textColor="#00FF88"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/cal_month_title"
+                android:id="@+id/btn_prev_job"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
                 android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="JAN 2027"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:paddingStart="3dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="2dp"
+                android:text="\u2039"
+                android:textColor="#00FF88"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/cal_company_label"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:gravity="center"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="• WorkTrack"
+                android:text="WorkTrack"
                 android:textColor="#00FF88"
-                android:textSize="8sp"
+                android:textSize="8.5sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_next_job"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:paddingStart="3dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="3dp"
+                android:paddingBottom="2dp"
+                android:text="\u203A"
+                android:textColor="#00FF88"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -1605,7 +2251,7 @@ ${cellsXml.join('\n')}
             android:clickable="true"
             android:focusable="true"
             android:includeFontPadding="false"
-            android:paddingStart="8dp"
+            android:paddingStart="6dp"
             android:paddingTop="2dp"
             android:paddingEnd="2dp"
             android:paddingBottom="2dp"
@@ -1676,6 +2322,13 @@ function updateAndroidManifest() {
     manifest = manifest.replace(
       '<application',
       '    <uses-permission android:name="android.permission.INTERNET" />\n\n    <application'
+    );
+  }
+
+  if (!manifest.includes('android.permission.READ_CALENDAR')) {
+    manifest = manifest.replace(
+      '<application',
+      '    <uses-permission android:name="android.permission.READ_CALENDAR" />\n\n    <application'
     );
   }
 
@@ -1944,6 +2597,8 @@ function main() {
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_bg.xml'), CALENDAR_WIDGET_BG_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_bg_dark.xml'), CALENDAR_WIDGET_BG_DARK_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_bg_light.xml'), CALENDAR_WIDGET_BG_LIGHT_XML, 'utf8');
+  fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_cell_bg_dark.xml'), CALENDAR_WIDGET_CELL_BG_DARK_XML, 'utf8');
+  fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_cell_bg_light.xml'), CALENDAR_WIDGET_CELL_BG_LIGHT_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_today_bg.xml'), CALENDAR_WIDGET_TODAY_BG_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_today_bg_dark.xml'), CALENDAR_WIDGET_TODAY_BG_DARK_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_calendar_today_bg_light.xml'), CALENDAR_WIDGET_TODAY_BG_LIGHT_XML, 'utf8');

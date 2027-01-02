@@ -53,6 +53,13 @@ import {
   syncTodayToWidget,
 } from './lib/widgetBridge';
 import { HOLIDAYS_UPDATED_EVENT, syncSriLankaHolidays } from './data/sriLankaHolidays';
+import {
+  DEVICE_CALENDAR_PERMISSION_EVENT,
+  isDeviceCalendarBridgeAvailable,
+  isDeviceCalendarSyncEnabled,
+  requestDeviceCalendarPermission,
+  setDeviceCalendarSyncEnabled,
+} from './lib/deviceCalendar';
 import { WorkTrackLogo } from './components/WorkTrackLogo';
 
 const THEME_STORAGE_KEY = 'worktrack_theme';
@@ -137,6 +144,10 @@ function WorkTrackApp() {
     return saved;
   });
 
+  const [calendarSyncEnabled, setCalendarSyncEnabled] = useState<boolean>(() =>
+    isDeviceCalendarSyncEnabled()
+  );
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
@@ -200,9 +211,18 @@ function WorkTrackApp() {
     syncThemeToWidget(theme);
   }, [theme]);
 
-  // Silently sync future Sri Lanka holidays on startup
+  // Silently sync future Sri Lanka holidays on startup & listen for native READ_CALENDAR result
   useEffect(() => {
     syncSriLankaHolidays();
+    const onCalendarPerm = (ev: Event) => {
+      const granted = Boolean((ev as CustomEvent<{ granted?: boolean }>).detail?.granted);
+      if (!granted) {
+        setCalendarSyncEnabled(false);
+        setDeviceCalendarSyncEnabled(false);
+      }
+    };
+    window.addEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, onCalendarPerm);
+    return () => window.removeEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, onCalendarPerm);
   }, []);
 
   // Listen to Firebase Auth state
@@ -289,6 +309,32 @@ function WorkTrackApp() {
   const handleSaveGithubRepo = (repo: string) => {
     setGithubRepo(repo);
     localStorage.setItem(REPO_STORAGE_KEY, repo);
+  };
+
+  const handleToggleCalendarSync = async (nextEnabled: boolean) => {
+    if (!nextEnabled) {
+      setCalendarSyncEnabled(false);
+      setDeviceCalendarSyncEnabled(false);
+      return;
+    }
+
+    if (isDeviceCalendarBridgeAvailable()) {
+      const granted = await requestDeviceCalendarPermission();
+      if (granted) {
+        setCalendarSyncEnabled(true);
+        setDeviceCalendarSyncEnabled(true);
+        showToast('Google Calendar sync enabled.', 'success');
+      } else {
+        setCalendarSyncEnabled(false);
+        setDeviceCalendarSyncEnabled(false);
+        showToast('Calendar permission is required to read synced phone calendars.', 'error');
+      }
+      return;
+    }
+
+    setCalendarSyncEnabled(true);
+    setDeviceCalendarSyncEnabled(true);
+    showToast('Preference saved. Synced calendars load automatically on Android APK.', 'info');
   };
 
   const handleStartDemo = () => {
@@ -408,7 +454,11 @@ function WorkTrackApp() {
         let todayUpdated = false;
 
         for (const item of pending) {
-          const existing = latestByDate[item.dateId];
+          const targetJobId =
+            item.jobId && jobs.some((j) => j.id === item.jobId) ? item.jobId : activeJob.id;
+          const targetJobRecords =
+            targetJobId === activeJob.id ? latestByDate : attendanceByJob[targetJobId] || {};
+          const existing = targetJobRecords[item.dateId];
           const nextStatus = normalizeWidgetStatus(item.status);
           const isOffDay =
             nextStatus === AttendanceStatus.FULL_DAY_LEAVE ||
@@ -423,9 +473,26 @@ function WorkTrackApp() {
             notes: existing?.notes || '',
             updatedAt: item.updatedAt || Date.now(),
           };
-          latestByDate[item.dateId] = merged;
-          if (item.dateId === todayId) todayUpdated = true;
-          handleSaveRecord(merged);
+
+          if (targetJobId === activeJob.id) {
+            latestByDate[item.dateId] = merged;
+            if (item.dateId === todayId) todayUpdated = true;
+            handleSaveRecord(merged);
+          } else {
+            setAttendanceByJob((prev) => ({
+              ...prev,
+              [targetJobId]: {
+                ...(prev[targetJobId] || {}),
+                [item.dateId]: merged,
+              },
+            }));
+            if (!isDemoMode && user) {
+              saveAttendanceRecord(user.uid, targetJobId, merged).catch((err: unknown) => {
+                const detail = err instanceof Error ? err.message : 'Network error';
+                showToast(`Cloud sync failed for ${item.dateId}: ${detail}`, 'error');
+              });
+            }
+          }
         }
 
         if (!todayUpdated) {
@@ -436,7 +503,7 @@ function WorkTrackApp() {
 
       const todayRec = activeRecordsMap[getTodayDateId()] || null;
       syncTodayToWidget(todayRec, activeJob, theme);
-      syncCalendarToWidget(activeRecordsMap, activeJob, theme);
+      syncCalendarToWidget(activeRecordsMap, activeJob, theme, jobs, attendanceByJob);
     };
 
     syncFromWidgetThenPush();
@@ -450,7 +517,7 @@ function WorkTrackApp() {
       syncFromWidgetThenPush();
     };
     const onHolidaysUpdated = () => {
-      syncCalendarToWidget(activeRecordsMap, activeJob, theme);
+      syncCalendarToWidget(activeRecordsMap, activeJob, theme, jobs, attendanceByJob);
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
@@ -461,7 +528,7 @@ function WorkTrackApp() {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener(HOLIDAYS_UPDATED_EVENT, onHolidaysUpdated);
     };
-  }, [activeJob, activeRecordsMap, handleSaveRecord, theme]);
+  }, [activeJob, activeRecordsMap, handleSaveRecord, theme, jobs, attendanceByJob, isDemoMode, user, showToast]);
 
   const handleQuickClockIn = () => {
     if (!activeJob) return;
@@ -670,6 +737,7 @@ function WorkTrackApp() {
             job={activeJob}
             recordsMap={activeRecordsMap}
             selectedMonthKey={selectedMonthKey}
+            calendarSyncEnabled={calendarSyncEnabled}
             onChangeMonth={setSelectedMonthKey}
             onOpenDateLog={handleOpenDateLog}
             onQuickClockIn={handleQuickClockIn}
@@ -752,6 +820,8 @@ function WorkTrackApp() {
         onToggleTheme={handleToggleTheme}
         pinCode={pinCode}
         onSavePin={handleSavePin}
+        calendarSyncEnabled={calendarSyncEnabled}
+        onToggleCalendarSync={handleToggleCalendarSync}
         githubRepo={githubRepo}
         onSaveGithubRepo={handleSaveGithubRepo}
         username={displayUsername}

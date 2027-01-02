@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { AttendanceRecord, AttendanceStatus, JobProfile } from '../types';
 import { getSriLankaHoliday } from '../data/sriLankaHolidays';
+import { DeviceCalendarDaySummary } from '../lib/deviceCalendar';
 import {
   formatDuration,
   formatTime12h,
@@ -14,6 +15,7 @@ interface DayDetailsModalProps {
   dateId: string | null;
   record: AttendanceRecord | null;
   job: JobProfile;
+  deviceEvents?: DeviceCalendarDaySummary | null;
   onClose: () => void;
   onEditLog: (dateId: string) => void;
 }
@@ -118,6 +120,7 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
   dateId,
   record,
   job,
+  deviceEvents,
   onClose,
   onEditLog,
 }) => {
@@ -134,11 +137,40 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
 
   const { weekday, formatted, isSunday } = getCompactDateLabel(dateId);
   const holiday = getSriLankaHoliday(dateId);
+  const googleHolidays = deviceEvents?.holidays || [];
+  const googleBirthdays = deviceEvents?.birthdays || [];
+  const googlePersonalEvents = deviceEvents?.events || [];
   const isLoggedHoliday = record?.status === AttendanceStatus.HOLIDAY;
-  const hasHoliday = Boolean(holiday || isLoggedHoliday);
+  const primaryHolidayName = holiday?.name || googleHolidays[0]?.title || null;
+  const hasHoliday = Boolean(holiday || googleHolidays.length > 0 || isLoggedHoliday);
   const isLate = isRecordLate(record, job);
 
-  const pills = buildStatusPills(record, isLate, hasHoliday, holiday?.name || null);
+  const pills = buildStatusPills(record, isLate, hasHoliday, primaryHolidayName);
+  const seenHolidayLower = new Set<string>(
+    primaryHolidayName ? [primaryHolidayName.toLowerCase()] : []
+  );
+  for (const gh of googleHolidays) {
+    const key = gh.title.toLowerCase();
+    if (seenHolidayLower.has(key)) continue;
+    seenHolidayLower.add(key);
+    pills.push({
+      label: gh.title,
+      className: 'bg-[#a855f7]/15 text-purple-700 dark:text-[#c084fc] border-[#a855f7]/45',
+    });
+  }
+  for (const bday of googleBirthdays) {
+    pills.push({
+      label: `🎂 ${bday.title}`,
+      className: 'bg-[#ec4899]/15 text-pink-700 dark:text-[#f472b6] border-[#ec4899]/45',
+    });
+  }
+  for (const evt of googlePersonalEvents) {
+    pills.push({
+      label: `📅 ${evt.title}`,
+      className: 'bg-[#ec4899]/12 text-pink-700 dark:text-[#f9a8d4] border-[#ec4899]/35',
+    });
+  }
+
   const outings = record?.outings || [];
   const outingsMins = getTotalOutingsMinutes(outings);
   const workedMins = record ? getRecordWorkedMinutes(record) : 0;
@@ -186,8 +218,8 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
           </button>
         </div>
 
-        {/* Compact Holiday & Status Pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Compact Holiday, Birthday, Event & Status Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto">
           {pills.map((pill, idx) => (
             <span
               key={`${pill.label}-${idx}`}

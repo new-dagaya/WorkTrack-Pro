@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   Download,
   LogOut,
@@ -20,6 +21,11 @@ import {
   openExternalDownloadUrl,
 } from '../lib/apkUpdater';
 
+import {
+  hasDeviceCalendarPermission,
+  isDeviceCalendarBridgeAvailable,
+} from '../lib/deviceCalendar';
+
 export { APP_VERSION, DEFAULT_GITHUB_REPO };
 
 interface SettingsModalProps {
@@ -29,6 +35,8 @@ interface SettingsModalProps {
   onToggleTheme: () => void;
   pinCode: string | null;
   onSavePin: (pin: string | null) => void;
+  calendarSyncEnabled: boolean;
+  onToggleCalendarSync: (nextEnabled: boolean) => Promise<void> | void;
   githubRepo: string;
   onSaveGithubRepo: (repo: string) => void;
   username: string;
@@ -65,6 +73,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleTheme,
   pinCode,
   onSavePin,
+  calendarSyncEnabled,
+  onToggleCalendarSync,
   githubRepo,
   onSaveGithubRepo,
   username,
@@ -314,7 +324,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* 3. App Updates (Direct Browser / Chrome Download) */}
+          {/* 3. Calendar Sync (Android Native Google Calendar Reader) */}
+          <section className="space-y-2.5">
+            <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Calendar Sync
+            </h3>
+            <div className="p-3.5 rounded-2xl bg-slate-900/5 dark:bg-white/[0.04] border border-slate-200/70 dark:border-[#00ff88]/15 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#ec4899]/12 dark:bg-[#ec4899]/15 flex items-center justify-center text-pink-600 dark:text-[#f472b6] shrink-0">
+                  <CalendarDays className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
+                    Sync Google Calendar (Holidays &amp; Birthdays)
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    {!isDeviceCalendarBridgeAvailable()
+                      ? calendarSyncEnabled
+                        ? 'Enabled · Reads synced calendars on Android APK'
+                        : 'Reads phone calendars automatically on Android APK'
+                      : calendarSyncEnabled && hasDeviceCalendarPermission()
+                      ? 'Active · Showing holidays, birthdays & events'
+                      : 'Show synced phone holidays, birthdays & events'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={calendarSyncEnabled}
+                aria-label="Sync Google Calendar (Holidays & Birthdays)"
+                onClick={() => onToggleCalendarSync(!calendarSyncEnabled)}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-all ${
+                  calendarSyncEnabled
+                    ? 'bg-[#00ff88]/25 dark:bg-[#00ff88]/20 border-[#00c96b] dark:border-[#00ff88] shadow-[0_0_12px_rgba(0,255,136,0.3)]'
+                    : 'bg-slate-300/70 dark:bg-white/10 border-slate-400/40 dark:border-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full transition-transform ${
+                    calendarSyncEnabled
+                      ? 'translate-x-6 bg-[#00a859] dark:bg-[#00ff88]'
+                      : 'translate-x-1 bg-white dark:bg-slate-300'
+                  }`}
+                />
+              </button>
+            </div>
+          </section>
+
+          {/* 4. App Updates (Direct Browser / Chrome Download) */}
           <section className="space-y-2.5">
             <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               App Updates
