@@ -54,7 +54,10 @@ import {
 } from './lib/widgetBridge';
 import { HOLIDAYS_UPDATED_EVENT, syncSriLankaHolidays } from './data/sriLankaHolidays';
 import {
+  DEVICE_CALENDAR_AUTO_PROMPTED_KEY,
   DEVICE_CALENDAR_PERMISSION_EVENT,
+  DEVICE_CALENDAR_SYNC_KEY,
+  hasDeviceCalendarPermission,
   isDeviceCalendarBridgeAvailable,
   isDeviceCalendarSyncEnabled,
   requestDeviceCalendarPermission,
@@ -211,17 +214,36 @@ function WorkTrackApp() {
     syncThemeToWidget(theme);
   }, [theme]);
 
-  // Silently sync future Sri Lanka holidays on startup & listen for native READ_CALENDAR result
+  // Silently sync future Sri Lanka holidays on startup, listen for READ_CALENDAR, & auto-prompt once on Android
   useEffect(() => {
     syncSriLankaHolidays();
     const onCalendarPerm = (ev: Event) => {
       const granted = Boolean((ev as CustomEvent<{ granted?: boolean }>).detail?.granted);
-      if (!granted) {
+      if (granted) {
+        if (window.localStorage.getItem(DEVICE_CALENDAR_SYNC_KEY) !== 'false') {
+          setCalendarSyncEnabled(true);
+          setDeviceCalendarSyncEnabled(true);
+        }
+      } else {
         setCalendarSyncEnabled(false);
         setDeviceCalendarSyncEnabled(false);
       }
     };
     window.addEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, onCalendarPerm);
+
+    if (isDeviceCalendarBridgeAvailable()) {
+      const savedSyncPref = window.localStorage.getItem(DEVICE_CALENDAR_SYNC_KEY);
+      if (savedSyncPref !== 'false') {
+        if (hasDeviceCalendarPermission()) {
+          setCalendarSyncEnabled(true);
+          setDeviceCalendarSyncEnabled(true);
+        } else if (window.localStorage.getItem(DEVICE_CALENDAR_AUTO_PROMPTED_KEY) !== 'true') {
+          window.localStorage.setItem(DEVICE_CALENDAR_AUTO_PROMPTED_KEY, 'true');
+          void requestDeviceCalendarPermission();
+        }
+      }
+    }
+
     return () => window.removeEventListener(DEVICE_CALENDAR_PERMISSION_EVENT, onCalendarPerm);
   }, []);
 

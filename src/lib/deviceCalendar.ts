@@ -2,10 +2,12 @@ import { Capacitor } from '@capacitor/core';
 import { pad2 } from './calculations';
 
 export const DEVICE_CALENDAR_SYNC_KEY = 'worktrack_device_calendar_sync';
+export const DEVICE_CALENDAR_AUTO_PROMPTED_KEY = 'worktrack_device_calendar_auto_prompted';
 export const DEVICE_CALENDAR_PERMISSION_EVENT = 'worktrack-calendar-permission';
 
 export interface DeviceCalendarEvent {
   title: string;
+  dateId?: string;
   startMs: number;
   endMs: number;
   allDay: boolean;
@@ -122,6 +124,15 @@ function enumerateEventDates(event: DeviceCalendarEvent, monthKey: string): stri
   const rawStart = event.startMs;
   const rawEnd = event.endMs > event.startMs ? event.endMs - 1 : event.startMs;
 
+  if (
+    event.allDay &&
+    event.dateId &&
+    /^\d{4}-\d{2}-\d{2}$/.test(event.dateId) &&
+    event.endMs <= event.startMs + 86400000
+  ) {
+    return event.dateId >= minId && event.dateId <= maxId ? [event.dateId] : [];
+  }
+
   if (event.allDay) {
     const startUtc = new Date(rawStart);
     const cursor = Date.UTC(
@@ -209,6 +220,9 @@ export function getMonthDeviceCalendarEvents(
     const endMs = Number.isFinite(Number(obj.endMs)) ? Number(obj.endMs) : startMs;
     const event: DeviceCalendarEvent = {
       title,
+      ...(typeof obj.dateId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.dateId)
+        ? { dateId: obj.dateId }
+        : {}),
       startMs,
       endMs,
       allDay: Boolean(obj.allDay),
