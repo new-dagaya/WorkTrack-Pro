@@ -39,7 +39,9 @@ import { DayDetailsModal } from './DayDetailsModal';
 
 interface DashboardTabProps {
   job: JobProfile;
+  jobs?: JobProfile[];
   recordsMap: Record<string, AttendanceRecord>;
+  allAttendanceByJob?: Record<string, Record<string, AttendanceRecord>>;
   selectedMonthKey: string;
   calendarSyncEnabled?: boolean;
   onChangeMonth: (monthKey: string) => void;
@@ -52,7 +54,9 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   job,
+  jobs,
   recordsMap,
+  allAttendanceByJob,
   selectedMonthKey,
   calendarSyncEnabled = false,
   onChangeMonth,
@@ -109,6 +113,27 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     return getMonthDeviceCalendarEvents(selectedMonthKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calendarSyncEnabled, selectedMonthKey, deviceCalendarVersion]);
+
+  const masterDayEntries = useMemo(() => {
+    const grouped: Record<
+      string,
+      Array<{ job: JobProfile; record: AttendanceRecord; isLate: boolean }>
+    > = {};
+    const jobList = jobs && jobs.length > 0 ? jobs : [job];
+    for (const j of jobList) {
+      const mapForJob = j.id === job.id ? recordsMap : allAttendanceByJob?.[j.id] || {};
+      for (const [dateId, rec] of Object.entries(mapForJob)) {
+        if (!rec?.status) continue;
+        if (!grouped[dateId]) grouped[dateId] = [];
+        grouped[dateId].push({
+          job: j,
+          record: rec,
+          isLate: isRecordLate(rec, j),
+        });
+      }
+    }
+    return grouped;
+  }, [jobs, job, recordsMap, allAttendanceByJob]);
 
   const annualUsage = useMemo(
     () => calculateAnnualQuotaUsage(recordsMap, selectedYear),
@@ -230,14 +255,18 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 return <div key={`empty-${idx}`} className="h-12 sm:h-[54px]" />;
               }
 
+              const dayEntries = masterDayEntries[cell.dateId] || [];
               const rec = recordsMap[cell.dateId];
-              const isLateDay = isRecordLate(rec, job);
+              const isLateDay = dayEntries.some((entry) => entry.isLate);
+              const hasLoggedHoliday = dayEntries.some(
+                (entry) => entry.record.status === AttendanceStatus.HOLIDAY
+              );
               const holiday = getSriLankaHoliday(cell.dateId);
               const deviceDay = monthDeviceEvents[cell.dateId];
               const hasMergedHoliday = Boolean(
                 holiday ||
                   (deviceDay && deviceDay.holidays.length > 0) ||
-                  rec?.status === AttendanceStatus.HOLIDAY
+                  hasLoggedHoliday
               );
               const hasBirthday = Boolean(deviceDay && deviceDay.birthdays.length > 0);
               const hasPersonalEvent = Boolean(deviceDay && deviceDay.events.length > 0);
@@ -246,21 +275,33 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               const dotDelayMs = Math.min((cell.day - 1) * 14, 340);
 
               const statusDots: string[] = [];
-              if (rec?.status === AttendanceStatus.PRESENT) {
-                statusDots.push('#00ff88'); // Neon Green: Present
-                if (isLateDay) {
-                  statusDots.push('#06b6d4'); // Electric Cyan: Late
+              const pushDot = (color: string) => {
+                if (!statusDots.includes(color)) statusDots.push(color);
+              };
+              const entriesForDots =
+                dayEntries.length > 0
+                  ? dayEntries
+                  : rec
+                  ? [{ job, record: rec, isLate: isRecordLate(rec, job) }]
+                  : [];
+              for (const entry of entriesForDots) {
+                const st = entry.record.status;
+                if (st === AttendanceStatus.PRESENT) {
+                  pushDot('#00ff88'); // Neon Green: Present
+                  if (entry.isLate) {
+                    pushDot('#06b6d4'); // Electric Cyan: Late
+                  }
+                } else if (st === AttendanceStatus.SHORT_LEAVE) {
+                  pushDot('#00ff88'); // Worked shift
+                  pushDot('#ffaa00'); // Amber: Short Leave
+                } else if (
+                  st === AttendanceStatus.HALF_DAY_MORNING ||
+                  st === AttendanceStatus.HALF_DAY_EVENING
+                ) {
+                  pushDot('#ffaa00'); // Amber: Half Day
+                } else if (st === AttendanceStatus.FULL_DAY_LEAVE) {
+                  pushDot('#ff4444'); // Red: Full Day Leave
                 }
-              } else if (rec?.status === AttendanceStatus.SHORT_LEAVE) {
-                statusDots.push('#00ff88'); // Worked shift
-                statusDots.push('#ffaa00'); // Amber: Short Leave
-              } else if (
-                rec?.status === AttendanceStatus.HALF_DAY_MORNING ||
-                rec?.status === AttendanceStatus.HALF_DAY_EVENING
-              ) {
-                statusDots.push('#ffaa00'); // Amber: Half Day
-              } else if (rec?.status === AttendanceStatus.FULL_DAY_LEAVE) {
-                statusDots.push('#ff4444'); // Red: Full Day Leave
               }
 
               const cellEmojis: string[] = [];
@@ -630,6 +671,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       <DayDetailsModal
         dateId={selectedDetailDateId}
         record={selectedDetailDateId ? recordsMap[selectedDetailDateId] || null : null}
+        entries={selectedDetailDateId ? masterDayEntries[selectedDetailDateId] || [] : []}
         job={job}
         deviceEvents={selectedDetailDateId ? monthDeviceEvents[selectedDetailDateId] || null : null}
         onClose={() => setSelectedDetailDateId(null)}

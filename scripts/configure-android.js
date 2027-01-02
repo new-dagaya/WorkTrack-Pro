@@ -44,10 +44,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.view.View;
 import android.widget.RemoteViews;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.Locale;
+import org.json.JSONObject;
 
 public class WorkTrackQuickWidget extends AppWidgetProvider {
     public static final String PREFS_NAME = "worktrack_widget_prefs";
@@ -80,7 +83,7 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
     }
 
     public static String getShortDateLabel() {
-        return new SimpleDateFormat("MMM d", Locale.US).format(new Date()).toUpperCase(Locale.US);
+        return new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date()).toUpperCase(Locale.US);
     }
 
     public static int getStatusColor(String status, boolean isLate) {
@@ -89,7 +92,7 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
 
     public static int getStatusColor(String status, boolean isLate, boolean isLight) {
         if (status == null || status.trim().isEmpty()) {
-            return Color.parseColor(isLight ? "#475569" : "#64748B");
+            return Color.parseColor(isLight ? "#475569" : "#94A3B8");
         }
         String s = status.trim();
         if ("Present".equalsIgnoreCase(s)) {
@@ -105,7 +108,40 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
         if (s.toLowerCase(Locale.US).contains("half") || s.toLowerCase(Locale.US).contains("short")) {
             return Color.parseColor(isLight ? "#D97706" : "#FFAA00");
         }
-        return Color.parseColor(isLight ? "#475569" : "#64748B");
+        return Color.parseColor(isLight ? "#475569" : "#94A3B8");
+    }
+
+    public static int getStatusPillBgRes(String status, boolean isLate, boolean isLight) {
+        if (status == null || status.trim().isEmpty()) {
+            return isLight ? R.drawable.widget_schedule_pill_muted_light : R.drawable.widget_schedule_pill_muted_dark;
+        }
+        String s = status.trim();
+        if ("Present".equalsIgnoreCase(s)) {
+            if (isLate) {
+                return isLight ? R.drawable.widget_schedule_pill_cyan_light : R.drawable.widget_schedule_pill_cyan_dark;
+            }
+            return isLight ? R.drawable.widget_schedule_pill_green_light : R.drawable.widget_schedule_pill_green_dark;
+        }
+        if ("Full Day Leave".equalsIgnoreCase(s) || "Leave".equalsIgnoreCase(s)) {
+            return isLight ? R.drawable.widget_schedule_pill_red_light : R.drawable.widget_schedule_pill_red_dark;
+        }
+        if ("Holiday".equalsIgnoreCase(s)) {
+            return isLight ? R.drawable.widget_schedule_pill_purple_light : R.drawable.widget_schedule_pill_purple_dark;
+        }
+        if (s.toLowerCase(Locale.US).contains("half") || s.toLowerCase(Locale.US).contains("short")) {
+            return isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
+        }
+        return isLight ? R.drawable.widget_schedule_pill_muted_light : R.drawable.widget_schedule_pill_muted_dark;
+    }
+
+    private static int getStatusPriority(String status, boolean isLate) {
+        if (status == null || status.trim().isEmpty()) return 0;
+        String s = status.trim();
+        if ("Full Day Leave".equalsIgnoreCase(s) || "Leave".equalsIgnoreCase(s)) return 4;
+        if ("Present".equalsIgnoreCase(s)) return isLate ? 3 : 1;
+        if (s.toLowerCase(Locale.US).contains("half") || s.toLowerCase(Locale.US).contains("short")) return 2;
+        if ("Holiday".equalsIgnoreCase(s)) return 1;
+        return 0;
     }
 
     public static String getShortStatusTag(String status, boolean isLate) {
@@ -143,7 +179,47 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
             isLate = prefs.getBoolean(KEY_IS_LATE, false);
         }
 
+        // Fallback across all job profiles so the unified clock widget reflects today's status from any job
+        if (status == null || status.trim().isEmpty()) {
+            int bestPriority = -1;
+            try {
+                JSONObject allMapObj = new JSONObject(prefs.getString(KEY_ALL_RECORDS_MAP, "{}"));
+                Iterator<String> jobKeys = allMapObj.keys();
+                while (jobKeys.hasNext()) {
+                    String jobId = jobKeys.next();
+                    JSONObject jobRecords = allMapObj.optJSONObject(jobId);
+                    if (jobRecords == null) continue;
+                    JSONObject dayObj = jobRecords.optJSONObject(today);
+                    if (dayObj == null) continue;
+                    String s = dayObj.optString("status", "");
+                    boolean l = dayObj.optBoolean("isLate", false);
+                    int p = getStatusPriority(s, l);
+                    if (p > bestPriority && !s.trim().isEmpty()) {
+                        bestPriority = p;
+                        status = s;
+                        isLate = l;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Ignore malformed cached map
+            }
+        }
+
+        if (status == null || status.trim().isEmpty()) {
+            try {
+                JSONObject recordsObj = new JSONObject(prefs.getString(KEY_RECORDS_MAP, "{}"));
+                JSONObject dayObj = recordsObj.optJSONObject(today);
+                if (dayObj != null) {
+                    status = dayObj.optString("status", "");
+                    isLate = dayObj.optBoolean("isLate", false);
+                }
+            } catch (Exception ignored) {
+                // Ignore malformed cached map
+            }
+        }
+
         int dotColor = getStatusColor(status, isLate, isLight);
+        int pillBgRes = getStatusPillBgRes(status, isLate, isLight);
         String shortTag = getShortStatusTag(status, isLate);
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_worktrack_quick);
@@ -152,8 +228,14 @@ public class WorkTrackQuickWidget extends AppWidgetProvider {
             "setBackgroundResource",
             isLight ? R.drawable.widget_bg_light : R.drawable.widget_bg_dark
         );
+        views.setViewVisibility(R.id.widget_analog_clock_dark, isLight ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.widget_analog_clock_light, isLight ? View.VISIBLE : View.GONE);
+
+        views.setTextColor(R.id.widget_time_clock, Color.parseColor(isLight ? "#0F172A" : "#F8FAFC"));
         views.setTextViewText(R.id.widget_date_text, getShortDateLabel());
-        views.setTextColor(R.id.widget_date_text, Color.parseColor(isLight ? "#0F172A" : "#F8FAFC"));
+        views.setTextColor(R.id.widget_date_text, Color.parseColor(isLight ? "#045D32" : "#CBD5E1"));
+
+        views.setInt(R.id.widget_status_pill, "setBackgroundResource", pillBgRes);
         views.setTextViewText(R.id.widget_status_text, shortTag);
         views.setTextColor(R.id.widget_status_text, dotColor);
         views.setInt(R.id.widget_status_dot, "setColorFilter", dotColor);
@@ -1013,8 +1095,6 @@ import org.json.JSONObject;
 public class WorkTrackCalendarWidget extends AppWidgetProvider {
     public static final String ACTION_PREV_MONTH = "com.worktrack.proattendance2026.ACTION_WIDGET_PREV_MONTH";
     public static final String ACTION_NEXT_MONTH = "com.worktrack.proattendance2026.ACTION_WIDGET_NEXT_MONTH";
-    public static final String ACTION_PREV_JOB = "com.worktrack.proattendance2026.ACTION_WIDGET_PREV_JOB";
-    public static final String ACTION_NEXT_JOB = "com.worktrack.proattendance2026.ACTION_WIDGET_NEXT_JOB";
 
     private static final int COLOR_SUNDAY = Color.parseColor("#EF4444");
     private static final int COLOR_ACCENT_DARK = Color.parseColor("#00FF88");
@@ -1330,71 +1410,15 @@ ${buildJavaIdArray('cal_emoji', 42)}
         );
     }
 
-    private static void cycleJob(Context context, int delta) {
-        SharedPreferences prefs = context.getSharedPreferences(
-            WorkTrackQuickWidget.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        String rawJobs = prefs.getString(WorkTrackQuickWidget.KEY_JOBS_LIST, "[]");
-        JSONArray jobsArr;
-        try {
-            jobsArr = new JSONArray(rawJobs);
-        } catch (Exception ignored) {
-            return;
-        }
-        int len = jobsArr.length();
-        if (len <= 1) return;
-
-        String activeJobId = prefs.getString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, "");
-        int currentIndex = 0;
-        for (int i = 0; i < len; i++) {
-            JSONObject item = jobsArr.optJSONObject(i);
-            if (item != null && activeJobId.equals(item.optString("id", ""))) {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        int nextIndex = (currentIndex + delta + len) % len;
-        JSONObject nextJob = jobsArr.optJSONObject(nextIndex);
-        if (nextJob == null) return;
-
-        String nextId = nextJob.optString("id", "");
-        String nextName = nextJob.optString("name", "WorkTrack");
-        String nextShiftIn = nextJob.optString("shiftInTime", "08:30");
-        String nextShiftOut = nextJob.optString("shiftOutTime", "17:00");
-
-        JSONObject nextRecordsObj = new JSONObject();
-        try {
-            String rawAll = prefs.getString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, "{}");
-            JSONObject allObj = new JSONObject(rawAll);
-            JSONObject jobMap = allObj.optJSONObject(nextId);
-            if (jobMap != null) {
-                nextRecordsObj = jobMap;
-            }
-        } catch (Exception ignored) {
-            nextRecordsObj = new JSONObject();
-        }
-
-        String todayId = WorkTrackQuickWidget.getTodayDateId();
-        JSONObject todayRec = nextRecordsObj.optJSONObject(todayId);
-
-        SharedPreferences.Editor editor = prefs.edit()
-            .putString(WorkTrackQuickWidget.KEY_ACTIVE_JOB_ID, nextId)
-            .putString(WorkTrackQuickWidget.KEY_COMPANY, nextName)
-            .putString(WorkTrackQuickWidget.KEY_SHIFT_IN, nextShiftIn)
-            .putString(WorkTrackQuickWidget.KEY_SHIFT_OUT, nextShiftOut)
-            .putString(WorkTrackQuickWidget.KEY_RECORDS_MAP, nextRecordsObj.toString())
-            .putString(WorkTrackQuickWidget.KEY_DATE_ID, todayId)
-            .putString(WorkTrackQuickWidget.KEY_STATUS, todayRec != null ? todayRec.optString("status", "") : "")
-            .putBoolean(WorkTrackQuickWidget.KEY_IS_LATE, todayRec != null && todayRec.optBoolean("isLate", false))
-            .putString(WorkTrackQuickWidget.KEY_IN_TIME, todayRec != null ? todayRec.optString("inTime", "") : "")
-            .putString(WorkTrackQuickWidget.KEY_OUT_TIME, todayRec != null ? todayRec.optString("outTime", "") : "");
-        editor.apply();
-
-        updateAllWidgets(context);
-        WorkTrackQuickWidget.updateAllWidgets(context);
-        WorkTrackScheduleWidget.updateAllWidgets(context);
+    private static int getStatusPriority(String status, boolean isLate) {
+        if (status == null || status.trim().isEmpty()) return 0;
+        String s = status.trim().toLowerCase(Locale.US);
+        if ("holiday".equals(s)) return 0;
+        if (s.contains("full") || "leave".equals(s)) return 4;
+        if ("present".equals(s) && isLate) return 3;
+        if (s.contains("half") || s.contains("short")) return 2;
+        if ("present".equals(s)) return 1;
+        return 1;
     }
 
     public static void updateAllWidgets(Context context) {
@@ -1415,17 +1439,9 @@ ${buildJavaIdArray('cal_emoji', 42)}
             Context.MODE_PRIVATE
         );
         boolean isLight = "light".equalsIgnoreCase(prefs.getString(WorkTrackQuickWidget.KEY_THEME, "dark"));
-        String company = prefs.getString(WorkTrackQuickWidget.KEY_COMPANY, "WorkTrack");
         String rawRecords = prefs.getString(WorkTrackQuickWidget.KEY_RECORDS_MAP, "{}");
+        String rawAllRecords = prefs.getString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, "{}");
         int monthOffset = prefs.getInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0);
-
-        boolean hasMultipleJobs = false;
-        try {
-            JSONArray jobsArr = new JSONArray(prefs.getString(WorkTrackQuickWidget.KEY_JOBS_LIST, "[]"));
-            hasMultipleJobs = jobsArr.length() > 1;
-        } catch (Exception ignored) {
-            hasMultipleJobs = false;
-        }
 
         int accentColor = isLight ? COLOR_ACCENT_LIGHT : COLOR_ACCENT_DARK;
         int primaryTextColor = isLight ? COLOR_TEXT_LIGHT : COLOR_TEXT_DARK;
@@ -1436,6 +1452,12 @@ ${buildJavaIdArray('cal_emoji', 42)}
             recordsObj = new JSONObject(rawRecords);
         } catch (Exception ignored) {
             recordsObj = new JSONObject();
+        }
+        JSONObject allRecordsObj;
+        try {
+            allRecordsObj = new JSONObject(rawAllRecords);
+        } catch (Exception ignored) {
+            allRecordsObj = new JSONObject();
         }
 
         Set<String> holidayDates = getHolidayDateSet(prefs);
@@ -1480,24 +1502,6 @@ ${buildJavaIdArray('cal_emoji', 42)}
             R.id.btn_next_month,
             buildActionBroadcast(context, ACTION_NEXT_MONTH, 3002)
         );
-
-        String displayCompany = (company != null && !company.trim().isEmpty()) ? company.trim() : "WorkTrack";
-        views.setTextViewText(R.id.cal_company_label, displayCompany);
-        views.setTextColor(R.id.cal_company_label, accentColor);
-        views.setTextColor(R.id.btn_prev_job, accentColor);
-        views.setTextColor(R.id.btn_next_job, accentColor);
-        views.setViewVisibility(R.id.btn_prev_job, hasMultipleJobs ? View.VISIBLE : View.GONE);
-        views.setViewVisibility(R.id.btn_next_job, hasMultipleJobs ? View.VISIBLE : View.GONE);
-        if (hasMultipleJobs) {
-            views.setOnClickPendingIntent(
-                R.id.btn_prev_job,
-                buildActionBroadcast(context, ACTION_PREV_JOB, 3003)
-            );
-            views.setOnClickPendingIntent(
-                R.id.btn_next_job,
-                buildActionBroadcast(context, ACTION_NEXT_JOB, 3004)
-            );
-        }
 
         views.setTextColor(R.id.btn_widget_open_app, accentColor);
 
@@ -1569,13 +1573,43 @@ ${buildJavaIdArray('cal_emoji', 42)}
                 );
             }
 
-            JSONObject rec = recordsObj.optJSONObject(dateId);
-            String status = rec != null ? rec.optString("status", "").trim() : "";
-            boolean isLate = rec != null && rec.optBoolean("isLate", false);
-            boolean isLoggedHoliday = "Holiday".equalsIgnoreCase(status);
+            // Merge attendance status across ALL job profiles (picking highest-priority status dot)
+            String status = "";
+            boolean isLate = false;
+            boolean isLoggedHoliday = false;
+            int bestPriority = -1;
+
+            if (allRecordsObj.length() > 0) {
+                Iterator<String> jobKeys = allRecordsObj.keys();
+                while (jobKeys.hasNext()) {
+                    String jKey = jobKeys.next();
+                    JSONObject jobMap = allRecordsObj.optJSONObject(jKey);
+                    if (jobMap == null) continue;
+                    JSONObject jRec = jobMap.optJSONObject(dateId);
+                    if (jRec == null) continue;
+                    String st = jRec.optString("status", "").trim();
+                    if (st.isEmpty()) continue;
+                    if ("Holiday".equalsIgnoreCase(st)) {
+                        isLoggedHoliday = true;
+                        continue;
+                    }
+                    boolean late = jRec.optBoolean("isLate", false);
+                    int prio = getStatusPriority(st, late);
+                    if (prio > bestPriority) {
+                        bestPriority = prio;
+                        status = st;
+                        isLate = late;
+                    }
+                }
+            } else {
+                JSONObject rec = recordsObj.optJSONObject(dateId);
+                status = rec != null ? rec.optString("status", "").trim() : "";
+                isLate = rec != null && rec.optBoolean("isLate", false);
+                isLoggedHoliday = "Holiday".equalsIgnoreCase(status);
+            }
 
             // Colored dots ONLY for attendance statuses (Present / Late / Half / Short / Full Leave)
-            boolean hasAttendanceDot = !status.isEmpty() && !isLoggedHoliday;
+            boolean hasAttendanceDot = !status.isEmpty() && !"Holiday".equalsIgnoreCase(status);
             if (hasAttendanceDot) {
                 int dotColor = WorkTrackQuickWidget.getStatusColor(status, isLate, isLight);
                 views.setViewVisibility(DOT_IDS[i], View.VISIBLE);
@@ -1662,10 +1696,6 @@ ${buildJavaIdArray('cal_emoji', 42)}
             int offset = prefs.getInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, 0);
             prefs.edit().putInt(WorkTrackQuickWidget.KEY_WIDGET_MONTH_OFFSET, offset + 1).apply();
             updateAllWidgets(context);
-        } else if (ACTION_PREV_JOB.equals(action)) {
-            cycleJob(context, -1);
-        } else if (ACTION_NEXT_JOB.equals(action)) {
-            cycleJob(context, 1);
         }
     }
 }
@@ -1712,14 +1742,7 @@ public class WorkTrackScheduleWidget extends AppWidgetProvider {
             Context.MODE_PRIVATE
         );
         boolean isLight = "light".equalsIgnoreCase(prefs.getString(WorkTrackQuickWidget.KEY_THEME, "dark"));
-        String company = prefs.getString(WorkTrackQuickWidget.KEY_COMPANY, "WorkTrack");
-        if (company == null || company.trim().isEmpty()) {
-            company = "WorkTrack";
-        } else {
-            company = company.trim();
-        }
 
-        int accentColor = isLight ? COLOR_ACCENT_LIGHT : COLOR_ACCENT_DARK;
         int primaryTextColor = isLight ? COLOR_TEXT_LIGHT : COLOR_TEXT_DARK;
 
         String monthYear = new SimpleDateFormat("MMMM yyyy", Locale.US).format(Calendar.getInstance().getTime());
@@ -1732,8 +1755,6 @@ public class WorkTrackScheduleWidget extends AppWidgetProvider {
         );
         views.setTextViewText(R.id.schedule_month_title, monthYear);
         views.setTextColor(R.id.schedule_month_title, primaryTextColor);
-        views.setTextViewText(R.id.schedule_company_label, company);
-        views.setTextColor(R.id.schedule_company_label, accentColor);
         views.setTextColor(R.id.btn_schedule_add, isLight ? Color.parseColor("#045D32") : COLOR_ACCENT_DARK);
         views.setInt(
             R.id.btn_schedule_add,
@@ -2151,6 +2172,43 @@ public class WorkTrackScheduleService extends RemoteViewsService {
                 recordsObj = new JSONObject();
             }
 
+            JSONObject allRecordsObj;
+            try {
+                allRecordsObj = new JSONObject(prefs.getString(WorkTrackQuickWidget.KEY_ALL_RECORDS_MAP, "{}"));
+            } catch (Exception ignored) {
+                allRecordsObj = new JSONObject();
+            }
+
+            Map<String, String> jobNamesById = new HashMap<>();
+            List<String> orderedJobIds = new ArrayList<>();
+            try {
+                org.json.JSONArray jobsArr = new org.json.JSONArray(prefs.getString(WorkTrackQuickWidget.KEY_JOBS_LIST, "[]"));
+                for (int j = 0; j < jobsArr.length(); j++) {
+                    JSONObject jObj = jobsArr.optJSONObject(j);
+                    if (jObj == null) continue;
+                    String jId = jObj.optString("id", "").trim();
+                    String jName = jObj.optString("name", "").trim();
+                    if (!jId.isEmpty()) {
+                        jobNamesById.put(jId, jName.isEmpty() ? "WorkTrack" : jName);
+                        orderedJobIds.add(jId);
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            java.util.Iterator<String> extraJobKeys = allRecordsObj.keys();
+            while (extraJobKeys.hasNext()) {
+                String k = extraJobKeys.next();
+                if (!orderedJobIds.contains(k)) {
+                    orderedJobIds.add(k);
+                }
+            }
+            String fallbackCompany = prefs.getString(WorkTrackQuickWidget.KEY_COMPANY, "WorkTrack");
+            if (fallbackCompany == null || fallbackCompany.trim().isEmpty()) {
+                fallbackCompany = "WorkTrack";
+            } else {
+                fallbackCompany = fallbackCompany.trim();
+            }
+
             Set<String> holidayDates = WorkTrackCalendarWidget.getHolidayDateSet(prefs);
 
             Calendar startCal = Calendar.getInstance();
@@ -2181,54 +2239,138 @@ public class WorkTrackScheduleService extends RemoteViewsService {
                 String dayShort = dayShortFmt.format(iter.getTime());
                 String dayNum = String.valueOf(iter.get(Calendar.DAY_OF_MONTH));
 
-                JSONObject rec = recordsObj.optJSONObject(dateId);
-                String status = rec != null ? rec.optString("status", "").trim() : "";
-                boolean isLate = rec != null && rec.optBoolean("isLate", false);
-                String inTime = rec != null ? formatTime24To12(rec.optString("inTime", "")) : "";
-                String outTime = rec != null ? formatTime24To12(rec.optString("outTime", "")) : "";
-                boolean isLoggedHoliday = "Holiday".equalsIgnoreCase(status);
-
-                String attendanceText = "";
+                List<String> attendanceLines = new ArrayList<>();
+                boolean isLoggedHoliday = false;
                 int attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_muted_light : R.drawable.widget_schedule_pill_muted_dark;
                 int attendanceTextColor = isLight ? Color.parseColor("#334155") : Color.parseColor("#CBD5E1");
+                boolean pickedPillStyle = false;
 
-                if (!status.isEmpty() && !isLoggedHoliday) {
-                    StringBuilder sb = new StringBuilder();
-                    String sLower = status.toLowerCase(Locale.US);
-                    if ("Present".equalsIgnoreCase(status)) {
-                        if (isLate) {
-                            sb.append("\uD83D\uDD35 Late");
-                            attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_cyan_light : R.drawable.widget_schedule_pill_cyan_dark;
-                            attendanceTextColor = isLight ? Color.parseColor("#0369A1") : Color.parseColor("#67E8F9");
-                        } else {
-                            sb.append("\uD83D\uDFE2 Present");
-                            attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_green_light : R.drawable.widget_schedule_pill_green_dark;
-                            attendanceTextColor = isLight ? Color.parseColor("#045D32") : Color.parseColor("#00FF88");
+                if (allRecordsObj.length() > 0) {
+                    for (String jId : orderedJobIds) {
+                        JSONObject jobMap = allRecordsObj.optJSONObject(jId);
+                        if (jobMap == null) continue;
+                        JSONObject rec = jobMap.optJSONObject(dateId);
+                        if (rec == null) continue;
+                        String status = rec.optString("status", "").trim();
+                        if (status.isEmpty()) continue;
+                        if ("Holiday".equalsIgnoreCase(status)) {
+                            isLoggedHoliday = true;
+                            continue;
                         }
-                    } else if (sLower.contains("half")) {
-                        sb.append("\uD83D\uDFE1 Half Day");
-                        attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
-                        attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
-                    } else if (sLower.contains("short")) {
-                        sb.append("\uD83D\uDFE1 Short Leave");
-                        attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
-                        attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
-                    } else if (sLower.contains("leave")) {
-                        sb.append("\uD83D\uDD34 Full Day Leave");
-                        attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_red_light : R.drawable.widget_schedule_pill_red_dark;
-                        attendanceTextColor = isLight ? Color.parseColor("#B91C1C") : Color.parseColor("#FCA5A5");
-                    } else {
-                        sb.append(status);
+                        boolean isLate = rec.optBoolean("isLate", false);
+                        String inTime = formatTime24To12(rec.optString("inTime", ""));
+                        String outTime = formatTime24To12(rec.optString("outTime", ""));
+                        String jName = jobNamesById.containsKey(jId) ? jobNamesById.get(jId) : fallbackCompany;
+
+                        StringBuilder sb = new StringBuilder();
+                        String sLower = status.toLowerCase(Locale.US);
+                        if ("Present".equalsIgnoreCase(status)) {
+                            if (isLate) {
+                                sb.append("\uD83D\uDD35 ").append(jName).append(" \u2022 Late");
+                                if (!pickedPillStyle) {
+                                    attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_cyan_light : R.drawable.widget_schedule_pill_cyan_dark;
+                                    attendanceTextColor = isLight ? Color.parseColor("#0369A1") : Color.parseColor("#67E8F9");
+                                    pickedPillStyle = true;
+                                }
+                            } else {
+                                sb.append("\uD83D\uDFE2 ").append(jName).append(" \u2022 Present");
+                                if (!pickedPillStyle) {
+                                    attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_green_light : R.drawable.widget_schedule_pill_green_dark;
+                                    attendanceTextColor = isLight ? Color.parseColor("#045D32") : Color.parseColor("#00FF88");
+                                    pickedPillStyle = true;
+                                }
+                            }
+                        } else if (sLower.contains("half")) {
+                            sb.append("\uD83D\uDFE1 ").append(jName).append(" \u2022 Half Day");
+                            if (!pickedPillStyle) {
+                                attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
+                                attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
+                                pickedPillStyle = true;
+                            }
+                        } else if (sLower.contains("short")) {
+                            sb.append("\uD83D\uDFE1 ").append(jName).append(" \u2022 Short Leave");
+                            if (!pickedPillStyle) {
+                                attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
+                                attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
+                                pickedPillStyle = true;
+                            }
+                        } else if (sLower.contains("leave")) {
+                            sb.append("\uD83D\uDD34 ").append(jName).append(" \u2022 Full Day Leave");
+                            if (!pickedPillStyle) {
+                                attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_red_light : R.drawable.widget_schedule_pill_red_dark;
+                                attendanceTextColor = isLight ? Color.parseColor("#B91C1C") : Color.parseColor("#FCA5A5");
+                                pickedPillStyle = true;
+                            }
+                        } else {
+                            sb.append(jName).append(" \u2022 ").append(status);
+                            pickedPillStyle = true;
+                        }
+                        if (!inTime.isEmpty()) {
+                            sb.append(" \u2022 In: ").append(inTime);
+                        }
+                        if (!outTime.isEmpty()) {
+                            sb.append(" \u2022 Out: ").append(outTime);
+                        }
+                        attendanceLines.add(sb.toString());
                     }
-                    if (!inTime.isEmpty()) {
-                        sb.append(" \u2022 In: ").append(inTime);
+                } else {
+                    JSONObject rec = recordsObj.optJSONObject(dateId);
+                    String status = rec != null ? rec.optString("status", "").trim() : "";
+                    boolean isLate = rec != null && rec.optBoolean("isLate", false);
+                    String inTime = rec != null ? formatTime24To12(rec.optString("inTime", "")) : "";
+                    String outTime = rec != null ? formatTime24To12(rec.optString("outTime", "")) : "";
+                    isLoggedHoliday = "Holiday".equalsIgnoreCase(status);
+                    if (!status.isEmpty() && !isLoggedHoliday) {
+                        StringBuilder sb = new StringBuilder();
+                        String sLower = status.toLowerCase(Locale.US);
+                        if ("Present".equalsIgnoreCase(status)) {
+                            if (isLate) {
+                                sb.append("\uD83D\uDD35 ").append(fallbackCompany).append(" \u2022 Late");
+                                attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_cyan_light : R.drawable.widget_schedule_pill_cyan_dark;
+                                attendanceTextColor = isLight ? Color.parseColor("#0369A1") : Color.parseColor("#67E8F9");
+                            } else {
+                                sb.append("\uD83D\uDFE2 ").append(fallbackCompany).append(" \u2022 Present");
+                                attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_green_light : R.drawable.widget_schedule_pill_green_dark;
+                                attendanceTextColor = isLight ? Color.parseColor("#045D32") : Color.parseColor("#00FF88");
+                            }
+                        } else if (sLower.contains("half")) {
+                            sb.append("\uD83D\uDFE1 ").append(fallbackCompany).append(" \u2022 Half Day");
+                            attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
+                            attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
+                        } else if (sLower.contains("short")) {
+                            sb.append("\uD83D\uDFE1 ").append(fallbackCompany).append(" \u2022 Short Leave");
+                            attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_amber_light : R.drawable.widget_schedule_pill_amber_dark;
+                            attendanceTextColor = isLight ? Color.parseColor("#92400E") : Color.parseColor("#FCD34D");
+                        } else if (sLower.contains("leave")) {
+                            sb.append("\uD83D\uDD34 ").append(fallbackCompany).append(" \u2022 Full Day Leave");
+                            attendanceBgRes = isLight ? R.drawable.widget_schedule_pill_red_light : R.drawable.widget_schedule_pill_red_dark;
+                            attendanceTextColor = isLight ? Color.parseColor("#B91C1C") : Color.parseColor("#FCA5A5");
+                        } else {
+                            sb.append(fallbackCompany).append(" \u2022 ").append(status);
+                        }
+                        if (!inTime.isEmpty()) {
+                            sb.append(" \u2022 In: ").append(inTime);
+                        }
+                        if (!outTime.isEmpty()) {
+                            sb.append(" \u2022 Out: ").append(outTime);
+                        }
+                        attendanceLines.add(sb.toString());
                     }
-                    if (!outTime.isEmpty()) {
-                        sb.append(" \u2022 Out: ").append(outTime);
+                }
+
+                String attendanceText;
+                if (!attendanceLines.isEmpty()) {
+                    StringBuilder joinSb = new StringBuilder();
+                    int limit = Math.min(attendanceLines.size(), 3);
+                    for (int a = 0; a < limit; a++) {
+                        if (a > 0) joinSb.append("\\n");
+                        joinSb.append(attendanceLines.get(a));
                     }
-                    attendanceText = sb.toString();
+                    attendanceText = joinSb.toString();
                 } else if (isToday) {
                     attendanceText = "No attendance logged";
+                } else {
+                    attendanceText = "";
                 }
 
                 Set<String> holidaySet = new LinkedHashSet<>();
@@ -2745,52 +2887,219 @@ const WIDGET_STATUS_DOT_XML = `<?xml version="1.0" encoding="utf-8"?>
 </shape>
 `;
 
+function buildClockDialXml(fillColor, ringColor, tickColor) {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <size
+                android:width="96dp"
+                android:height="96dp" />
+            <solid android:color="${fillColor}" />
+            <stroke
+                android:width="3dp"
+                android:color="${ringColor}" />
+        </shape>
+    </item>
+    <!-- 12 o'clock tick -->
+    <item
+        android:bottom="78dp"
+        android:left="46dp"
+        android:right="46dp"
+        android:top="8dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="2dp" />
+            <solid android:color="${tickColor}" />
+        </shape>
+    </item>
+    <!-- 6 o'clock tick -->
+    <item
+        android:bottom="8dp"
+        android:left="46dp"
+        android:right="46dp"
+        android:top="78dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="2dp" />
+            <solid android:color="${tickColor}" />
+        </shape>
+    </item>
+    <!-- 9 o'clock tick -->
+    <item
+        android:bottom="46dp"
+        android:left="8dp"
+        android:right="78dp"
+        android:top="46dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="2dp" />
+            <solid android:color="${tickColor}" />
+        </shape>
+    </item>
+    <!-- 3 o'clock tick -->
+    <item
+        android:bottom="46dp"
+        android:left="78dp"
+        android:right="8dp"
+        android:top="46dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="2dp" />
+            <solid android:color="${tickColor}" />
+        </shape>
+    </item>
+    <!-- Center pin -->
+    <item
+        android:bottom="44dp"
+        android:left="44dp"
+        android:right="44dp"
+        android:top="44dp">
+        <shape android:shape="oval">
+            <solid android:color="${ringColor}" />
+        </shape>
+    </item>
+</layer-list>
+`;
+}
+
+function buildClockHandXml(color, leftRightInset, topInset, bottomInset) {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size
+                android:width="96dp"
+                android:height="96dp" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+    <item
+        android:bottom="${bottomInset}dp"
+        android:left="${leftRightInset}dp"
+        android:right="${leftRightInset}dp"
+        android:top="${topInset}dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="3dp" />
+            <solid android:color="${color}" />
+        </shape>
+    </item>
+</layer-list>
+`;
+}
+
+const CLOCK_WIDGET_DRAWABLES = {
+  'widget_clock_dial_dark.xml': buildClockDialXml('#1A00FF88', '#00FF88', '#B300FF88'),
+  'widget_clock_dial_light.xml': buildClockDialXml('#3800FF88', '#00C96B', '#047857'),
+  'widget_clock_hand_hour_dark.xml': buildClockHandXml('#F8FAFC', 45, 26, 44),
+  'widget_clock_hand_hour_light.xml': buildClockHandXml('#045D32', 45, 26, 44),
+  'widget_clock_hand_minute_dark.xml': buildClockHandXml('#00FF88', 46, 14, 43),
+  'widget_clock_hand_minute_light.xml': buildClockHandXml('#00C96B', 46, 14, 43),
+};
+
 const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="4dp">
+    android:background="@drawable/widget_bg_dark"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="6dp">
 
-    <TextView
-        android:id="@+id/widget_date_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:includeFontPadding="false"
-        android:maxLines="1"
-        android:text="DEC 30"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp"
-        android:textStyle="bold" />
+    <FrameLayout
+        android:layout_width="48dp"
+        android:layout_height="48dp">
+
+        <AnalogClock
+            android:id="@+id/widget_analog_clock_dark"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:dial="@drawable/widget_clock_dial_dark"
+            android:hand_hour="@drawable/widget_clock_hand_hour_dark"
+            android:hand_minute="@drawable/widget_clock_hand_minute_dark" />
+
+        <AnalogClock
+            android:id="@+id/widget_analog_clock_light"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:dial="@drawable/widget_clock_dial_light"
+            android:hand_hour="@drawable/widget_clock_hand_hour_light"
+            android:hand_minute="@drawable/widget_clock_hand_minute_light"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <LinearLayout
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/widget_status_dot"
-            android:layout_width="7dp"
-            android:layout_height="7dp"
-            android:contentDescription="Attendance status indicator"
-            android:src="@drawable/widget_status_dot" />
-
-        <TextView
-            android:id="@+id/widget_status_text"
+        <TextClock
+            android:id="@+id/widget_time_clock"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
+            android:format12Hour="hh:mm a"
+            android:format24Hour="HH:mm"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="TAP"
-            android:textColor="#64748B"
-            android:textSize="8sp"
+            android:textColor="#F8FAFC"
+            android:textSize="21sp"
             android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_date_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
+                android:maxLines="1"
+                android:text="SAT, JAN 2"
+                android:textColor="#CBD5E1"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/widget_status_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/widget_schedule_pill_muted_dark"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="7dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="2dp">
+
+                <ImageView
+                    android:id="@+id/widget_status_dot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:contentDescription="Attendance status indicator"
+                    android:src="@drawable/widget_status_dot" />
+
+                <TextView
+                    android:id="@+id/widget_status_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="TAP"
+                    android:textColor="#94A3B8"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>
 `;
@@ -2798,11 +3107,11 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
 const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_worktrack_quick"
-    android:minWidth="40dp"
-    android:minHeight="40dp"
+    android:minWidth="180dp"
+    android:minHeight="56dp"
     android:previewLayout="@layout/widget_worktrack_quick"
     android:resizeMode="horizontal|vertical"
-    android:targetCellWidth="1"
+    android:targetCellWidth="3"
     android:targetCellHeight="1"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />
@@ -3085,64 +3394,11 @@ ${cellsXml.join('\n')}
             android:textSize="14sp"
             android:textStyle="bold" />
 
-        <LinearLayout
+        <TextView
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_height="1dp"
             android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/btn_prev_job"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:paddingStart="3dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="3dp"
-                android:paddingBottom="2dp"
-                android:text="\u2039"
-                android:textColor="#00FF88"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/cal_company_label"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="WorkTrack"
-                android:textColor="#00FF88"
-                android:textSize="8.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btn_next_job"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:paddingStart="3dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="3dp"
-                android:paddingBottom="2dp"
-                android:text="\u203A"
-                android:textColor="#00FF88"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-        </LinearLayout>
+            android:text="" />
 
         <TextView
             android:id="@+id/btn_widget_open_app"
@@ -3266,20 +3522,7 @@ const SCHEDULE_WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
                 android:maxLines="1"
                 android:text="January 2027"
                 android:textColor="#F8FAFC"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/schedule_company_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
-                android:ellipsize="end"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="WorkTrack"
-                android:textColor="#00FF88"
-                android:textSize="9.5sp"
+                android:textSize="13.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -3384,7 +3627,7 @@ const SCHEDULE_WIDGET_ITEM_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
                 android:background="@drawable/widget_schedule_pill_green_dark"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
-                android:maxLines="1"
+                android:maxLines="3"
                 android:paddingLeft="7dp"
                 android:paddingTop="4dp"
                 android:paddingRight="7dp"
@@ -3812,11 +4055,14 @@ function main() {
   fs.writeFileSync(WIDGET_PLUGIN_JAVA, WORKTRACK_WIDGET_PLUGIN_SOURCE, 'utf8');
   fs.writeFileSync(MAIN_ACTIVITY_JAVA, MAIN_ACTIVITY_SOURCE, 'utf8');
 
-  // XML resources (1x1 Quick-Log Widget)
+  // XML resources (3x1 Analog + Digital Quick-Log Clock Widget)
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_bg.xml'), WIDGET_BG_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_bg_dark.xml'), WIDGET_BG_DARK_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_bg_light.xml'), WIDGET_BG_LIGHT_XML, 'utf8');
   fs.writeFileSync(path.join(RES_DRAWABLE_DIR, 'widget_status_dot.xml'), WIDGET_STATUS_DOT_XML, 'utf8');
+  for (const [fileName, xmlContent] of Object.entries(CLOCK_WIDGET_DRAWABLES)) {
+    fs.writeFileSync(path.join(RES_DRAWABLE_DIR, fileName), xmlContent, 'utf8');
+  }
   fs.writeFileSync(path.join(RES_LAYOUT_DIR, 'widget_worktrack_quick.xml'), WIDGET_LAYOUT_XML, 'utf8');
   fs.writeFileSync(path.join(RES_XML_DIR, 'worktrack_quick_widget_info.xml'), WIDGET_INFO_XML, 'utf8');
   fs.writeFileSync(path.join(RES_VALUES_DIR, 'styles_widget.xml'), WIDGET_STYLES_XML, 'utf8');

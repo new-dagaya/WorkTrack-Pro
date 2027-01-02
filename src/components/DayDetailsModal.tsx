@@ -11,9 +11,16 @@ import {
   isRecordLate,
 } from '../lib/calculations';
 
+export interface DayDetailsJobEntry {
+  job: JobProfile;
+  record: AttendanceRecord;
+  isLate: boolean;
+}
+
 interface DayDetailsModalProps {
   dateId: string | null;
   record: AttendanceRecord | null;
+  entries?: DayDetailsJobEntry[];
   job: JobProfile;
   deviceEvents?: DeviceCalendarDaySummary | null;
   onClose: () => void;
@@ -119,6 +126,7 @@ function buildStatusPills(
 export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
   dateId,
   record,
+  entries,
   job,
   deviceEvents,
   onClose,
@@ -140,12 +148,27 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
   const googleHolidays = deviceEvents?.holidays || [];
   const googleBirthdays = deviceEvents?.birthdays || [];
   const googlePersonalEvents = deviceEvents?.events || [];
-  const isLoggedHoliday = record?.status === AttendanceStatus.HOLIDAY;
-  const primaryHolidayName = holiday?.name || googleHolidays[0]?.title || null;
-  const hasHoliday = Boolean(holiday || googleHolidays.length > 0 || isLoggedHoliday);
-  const isLate = isRecordLate(record, job);
 
-  const pills = buildStatusPills(record, isLate, hasHoliday, primaryHolidayName);
+  const resolvedEntries: DayDetailsJobEntry[] =
+    entries && entries.length > 0
+      ? entries
+      : record
+      ? [{ job, record, isLate: isRecordLate(record, job) }]
+      : [];
+
+  const isAnyLoggedHoliday = resolvedEntries.some(
+    (entry) => entry.record.status === AttendanceStatus.HOLIDAY
+  );
+  const primaryHolidayName = holiday?.name || googleHolidays[0]?.title || null;
+  const hasHoliday = Boolean(holiday || googleHolidays.length > 0 || isAnyLoggedHoliday);
+
+  const eventPills: StatusPill[] = [];
+  if (hasHoliday) {
+    eventPills.push({
+      label: primaryHolidayName || 'Holiday',
+      className: 'bg-[#a855f7]/15 text-purple-700 dark:text-[#c084fc] border-[#a855f7]/45',
+    });
+  }
   const seenHolidayLower = new Set<string>(
     primaryHolidayName ? [primaryHolidayName.toLowerCase()] : []
   );
@@ -153,29 +176,23 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
     const key = gh.title.toLowerCase();
     if (seenHolidayLower.has(key)) continue;
     seenHolidayLower.add(key);
-    pills.push({
+    eventPills.push({
       label: gh.title,
       className: 'bg-[#a855f7]/15 text-purple-700 dark:text-[#c084fc] border-[#a855f7]/45',
     });
   }
   for (const bday of googleBirthdays) {
-    pills.push({
+    eventPills.push({
       label: `🎂 ${bday.title}`,
       className: 'bg-[#ec4899]/15 text-pink-700 dark:text-[#f472b6] border-[#ec4899]/45',
     });
   }
   for (const evt of googlePersonalEvents) {
-    pills.push({
+    eventPills.push({
       label: `📅 ${evt.title}`,
       className: 'bg-[#ec4899]/12 text-pink-700 dark:text-[#f9a8d4] border-[#ec4899]/35',
     });
   }
-
-  const outings = record?.outings || [];
-  const outingsMins = getTotalOutingsMinutes(outings);
-  const workedMins = record ? getRecordWorkedMinutes(record) : 0;
-  const trimmedNotes = record?.notes?.trim() || '';
-  const hasOutingsOrNotes = outings.length > 0 || trimmedNotes.length > 0;
 
   return (
     <div
@@ -187,7 +204,7 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[86%] max-w-[300px] rounded-xl p-3.5 bg-[#e6fbf0]/75 dark:bg-[#07160f]/80 backdrop-blur-md border border-[#00c96b]/85 dark:border-[#00ff88]/80 shadow-[0_10px_28px_rgba(0,201,107,0.22)] dark:shadow-[0_10px_28px_rgba(0,255,136,0.25)] space-y-3"
+        className="w-[86%] max-w-[310px] rounded-xl p-3.5 bg-[#e6fbf0]/75 dark:bg-[#07160f]/80 backdrop-blur-md border border-[#00c96b]/85 dark:border-[#00ff88]/80 shadow-[0_10px_28px_rgba(0,201,107,0.22)] dark:shadow-[0_10px_28px_rgba(0,255,136,0.25)] space-y-3"
       >
         {/* Compact Header */}
         <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#00c96b]/20 dark:border-[#00ff88]/20">
@@ -218,67 +235,134 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
           </button>
         </div>
 
-        {/* Compact Holiday, Birthday, Event & Status Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto">
-          {pills.map((pill, idx) => (
-            <span
-              key={`${pill.label}-${idx}`}
-              className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold border leading-snug max-w-full break-words ${pill.className}`}
-            >
-              {pill.label}
-            </span>
-          ))}
-        </div>
-
-        {/* Compact 3-Column Time Row */}
-        <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-white/55 dark:bg-[#00ff88]/5 border border-[#00c96b]/20 dark:border-[#00ff88]/20 text-center">
-          <div>
-            <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-              In
-            </span>
-            <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
-              {record?.inTime ? formatTime12h(record.inTime) : '--:--'}
-            </span>
+        {/* Holiday, Birthday & Google Calendar Event Pills */}
+        {eventPills.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto">
+            {eventPills.map((pill, idx) => (
+              <span
+                key={`${pill.label}-${idx}`}
+                className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold border leading-snug max-w-full break-words ${pill.className}`}
+              >
+                {pill.label}
+              </span>
+            ))}
           </div>
+        )}
 
-          <div className="border-x border-[#00c96b]/20 dark:border-[#00ff88]/20 px-1">
-            <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-              Out
-            </span>
-            <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
-              {record?.outTime ? formatTime12h(record.outTime) : '--:--'}
-            </span>
-          </div>
-
-          <div>
-            <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-              Worked
-            </span>
-            <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-[#045d32] dark:text-[#00ff88]">
-              {workedMins > 0 ? formatDuration(workedMins) : '--'}
-            </span>
-          </div>
-        </div>
-
-        {/* Compact Outings / Notes Line (only when recorded) */}
-        {hasOutingsOrNotes && (
-          <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 px-0.5">
-            {outings.length > 0 && (
-              <p className="truncate">
-                <span className="font-semibold text-sky-600 dark:text-[#06b6d4]">
-                  Outings:
-                </span>{' '}
-                {outings.length} ({formatDuration(outingsMins)})
-              </p>
+        {/* Per-Job Attendance Entries */}
+        {resolvedEntries.length === 0 ? (
+          <div className="space-y-2.5">
+            {!hasHoliday && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold border bg-slate-500/12 text-slate-600 dark:text-slate-300 border-slate-400/30">
+                No Log
+              </span>
             )}
-            {trimmedNotes && (
-              <p className="line-clamp-2 break-words">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  Notes:
-                </span>{' '}
-                {trimmedNotes}
-              </p>
-            )}
+            <div className="grid grid-cols-3 gap-1.5 p-2 rounded-xl bg-white/55 dark:bg-[#00ff88]/5 border border-[#00c96b]/20 dark:border-[#00ff88]/20 text-center">
+              <div>
+                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                  In
+                </span>
+                <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
+                  --:--
+                </span>
+              </div>
+              <div className="border-x border-[#00c96b]/20 dark:border-[#00ff88]/20 px-1">
+                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                  Out
+                </span>
+                <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
+                  --:--
+                </span>
+              </div>
+              <div>
+                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                  Worked
+                </span>
+                <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-[#045d32] dark:text-[#00ff88]">
+                  --
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5 max-h-56 overflow-y-auto pr-0.5">
+            {resolvedEntries.map((entry) => {
+              const entryPills = buildStatusPills(entry.record, entry.isLate, false, null);
+              const outings = entry.record.outings || [];
+              const outingsMins = getTotalOutingsMinutes(outings);
+              const workedMins = getRecordWorkedMinutes(entry.record);
+              const trimmedNotes = entry.record.notes?.trim() || '';
+              return (
+                <div
+                  key={`${entry.job.id}-${entry.record.dateId}`}
+                  className="space-y-1.5 rounded-xl p-2 bg-white/40 dark:bg-white/[0.03] border border-[#00c96b]/20 dark:border-[#00ff88]/15"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border border-[#00c96b]/35 dark:border-[#00ff88]/30 bg-[#00ff88]/12 dark:bg-[#00ff88]/10 text-[#045d32] dark:text-[#a7f3d0] truncate max-w-full">
+                      {entry.job.companyName}
+                    </span>
+                    {entryPills.map((pill, idx) => (
+                      <span
+                        key={`${entry.job.id}-${pill.label}-${idx}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border leading-snug ${pill.className}`}
+                      >
+                        {pill.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-lg bg-white/55 dark:bg-[#00ff88]/5 border border-[#00c96b]/15 dark:border-[#00ff88]/15 text-center">
+                    <div>
+                      <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                        In
+                      </span>
+                      <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
+                        {entry.record.inTime ? formatTime12h(entry.record.inTime) : '--:--'}
+                      </span>
+                    </div>
+
+                    <div className="border-x border-[#00c96b]/20 dark:border-[#00ff88]/20 px-1">
+                      <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                        Out
+                      </span>
+                      <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-slate-900 dark:text-white">
+                        {entry.record.outTime ? formatTime12h(entry.record.outTime) : '--:--'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                        Worked
+                      </span>
+                      <span className="block mt-0.5 text-[11px] font-bold font-mono-tabular text-[#045d32] dark:text-[#00ff88]">
+                        {workedMins > 0 ? formatDuration(workedMins) : '--'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(outings.length > 0 || trimmedNotes.length > 0) && (
+                    <div className="space-y-0.5 text-[10px] text-slate-600 dark:text-slate-300 px-0.5">
+                      {outings.length > 0 && (
+                        <p className="truncate">
+                          <span className="font-semibold text-sky-600 dark:text-[#06b6d4]">
+                            Outings:
+                          </span>{' '}
+                          {outings.length} ({formatDuration(outingsMins)})
+                        </p>
+                      )}
+                      {trimmedNotes && (
+                        <p className="line-clamp-2 break-words">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            Notes:
+                          </span>{' '}
+                          {trimmedNotes}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

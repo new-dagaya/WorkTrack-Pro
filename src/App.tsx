@@ -276,17 +276,23 @@ function WorkTrackApp() {
     return unsub;
   }, [user, isDemoMode]);
 
-  // Subscribe to Firestore Attendance for the active job
+  // Subscribe to Firestore Attendance for ALL job profiles (for unified master calendar & widgets)
+  const jobIdsKey = useMemo(() => jobs.map((j) => j.id).join('|'), [jobs]);
   useEffect(() => {
-    if (isDemoMode || !user || !activeJobId) return;
-    const unsub = subscribeToAttendance(user.uid, activeJobId, (recordsMap) => {
-      setAttendanceByJob((prev) => ({
-        ...prev,
-        [activeJobId]: recordsMap,
-      }));
-    });
-    return unsub;
-  }, [user, isDemoMode, activeJobId]);
+    if (isDemoMode || !user || jobs.length === 0) return;
+    const unsubs = jobs.map((j) =>
+      subscribeToAttendance(user.uid, j.id, (recordsMap) => {
+        setAttendanceByJob((prev) => ({
+          ...prev,
+          [j.id]: recordsMap,
+        }));
+      })
+    );
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isDemoMode, jobIdsKey]);
 
   // Persist active job selection locally for 0ms restore
   useEffect(() => {
@@ -757,7 +763,9 @@ function WorkTrackApp() {
         ) : activeTab === 'dashboard' ? (
           <DashboardTab
             job={activeJob}
+            jobs={jobs}
             recordsMap={activeRecordsMap}
+            allAttendanceByJob={attendanceByJob}
             selectedMonthKey={selectedMonthKey}
             calendarSyncEnabled={calendarSyncEnabled}
             onChangeMonth={setSelectedMonthKey}
